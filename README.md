@@ -13,11 +13,11 @@ e->target = wb_hive_emit(&entities);   /* point at it forever; nothing ever move
 wb_hive_drop(&entities, e);            /* O(1): one skip byte + one freelist entry */
 ```
 
-C11, no dependencies, no global state. `make` builds it; `make test` runs **17649 adversarial checks**.
+C11, no dependencies, no global state. `make` builds it; `make test` runs **17666 adversarial checks**.
 
 ```sh
 git clone https://github.com/waefrebeorn/WuBuHIVE && cd WuBuHIVE
-make && make test                                    # 17649 checks, 0 failed
+make && make test                                    # 17666 checks, 0 failed
 make bench                                           # the numbers quoted below
 cp -r templates/starter ~/myproject && cd ~/myproject && make && ./starter
 ```
@@ -190,7 +190,7 @@ sh tools/gates.sh   # run the gates and assert the check count below is still tr
 thing on Linux with both gcc and clang.
 
 `make test` runs eleven gates: `test-hive`, `test-tagheap`, `test-budget`, `test-frame`, `test-atomic`, `test-tls`,
-`test-pool`, `test-threadheap` — **17649 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
+`test-pool`, `test-threadheap` — **17666 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
 boundaries, double-drop, unknown-pointer drop, freelist exhaustion and recycling, address stability across churn,
 destructor counts under `clear_with`, scrambled drop order, NULL callbacks, and `wb_hive_validate` catching a corrupted
 live count, an unsorted block index, and a short index (`-1`…`-6`).
@@ -203,6 +203,15 @@ registry record straight back with `used = 0` — with a 64-byte block, three li
 the same address and the first two were silently overwritten. Ownership now ends only at `reset_tag`. Proved by
 reintroducing the defect in a scratch copy: the gate reports 111 failures, all `a live allocation never overlaps
 another live one`.
+
+`test-tagheap-model` drives the tag heap's arithmetic with a deterministic op stream (aligned sizes,
+`reset_tag`, budgets) and checks the invariant no hand-written case reaches: a full block must keep owning its live
+bytes, and two live allocations must never share one. Two guarantees it now pins, both of which the header implied by
+silence and the code got wrong: a request **larger than the block cap** must be served (it sized every block to
+`block_cap`, so a 100,000-byte request on a 64-byte heap returned `NULL` with nothing wrong at the call site), and
+`reset_tag` must clear the tag's **over-budget flag** with its bytes, or one frame's overflow condemns every later
+frame. Both are proven against the old code: restoring either behaviour fails exactly one check. It also checks that
+per-thread heaps keep private accounting over shared bytes, and that `thread_reset` only clears the caller's heap.
 
 `test-pool-model` treats the worker pool's promise as arithmetic, not threading: `wb_pool_map()` must split
 `[0,n)` into contiguous, disjoint chunks covering every element exactly once, hand each chunk a unique slot, and

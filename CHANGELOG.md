@@ -1,3 +1,19 @@
+## 2026-12-01 (tagheap: block_cap is a default, not a ceiling; reset is an epoch)
+
+- **Oversized requests were refused by construction.** `wb_tagheap_block_new()` always malloc'd exactly
+  `block_cap`, so any request bigger than the cap could never be satisfied — `wb_tagheap_alloc(&h, 1, 100000, 8)` on
+  a 64-byte heap returned `NULL` while the header documents no maximum. Blocks now size themselves to
+  `max(block_cap, bytes + align - 1)`; `block_cap` is the default chunk. Proven: restoring the old sizing fails the
+  served-oversize check.
+- **The over-budget flag survived a reset.** `wb_tagheap_reset_tag()` freed the tag's bytes but left `over` set, so
+  after one refusal every later frame on that tag reported over budget. `over` describes the live set, so reset
+  clears it. Proven: restoring the sticky flag fails exactly the epoch check.
+- **Gate extended (`test_tagheap_model`, 3576 checks)**: the 100,000-byte request end-to-end writability probe, the
+  reset-clears-over epoch probe, and a per-thread section — each worker's `used()` equals its own requested bytes,
+  heap instances are distinct, worker-written bytes are readable after the worker exits, a worker's bytes are
+  invisible in the main thread's accounting, and `thread_reset()` clears only the caller's heap.
+- Suite total: **17666 checks** (eleven gates).
+
 ## 2026-12-01 (pool: two ways `map` could quietly not map)
 
 - **32-bit chunk arithmetic.** `wb_pool_map()` computed `(long)i * n / nslots`; `long` is 32 bits on Windows, so

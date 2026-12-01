@@ -40,26 +40,28 @@ void wb_tagheap_free(wb_tagheap *h) {
     h->ntags = 0;
 }
 
-static wb_tagheap_block *wb_tagheap_block_new(wb_tagheap *h, uint32_t tag) {
+static wb_tagheap_block *wb_tagheap_block_new(wb_tagheap *h, uint32_t tag, size_t need) {
     /* reuse a free registry record if one exists (hive iteration) */
     for (wb_hive_block *b = h->blocks.head; b; b = b->next)
         for (size_t s = 0; s < b->cap; s++)
             if (b->skip[s] == 0) {
                 wb_tagheap_block *blk = (wb_tagheap_block *)(b->elems + s * h->blocks.elem_size);
                 if (!blk->in_use) {
-                    if (blk->base && blk->cap != h->block_cap) { free(blk->base); blk->base = NULL; }
-                    if (!blk->base) blk->base = (unsigned char *)malloc(h->block_cap);
+                    size_t cap = need > h->block_cap ? need : h->block_cap;
+                    if (blk->base && blk->cap < cap) { free(blk->base); blk->base = NULL; }
+                    if (!blk->base) blk->base = (unsigned char *)malloc(cap);
                     if (!blk->base) return NULL;
-                    blk->cap = h->block_cap; blk->used = 0; blk->tag = tag; blk->in_use = 1;
+                    blk->cap = cap; blk->used = 0; blk->tag = tag; blk->in_use = 1;
                     return blk;
                 }
             }
     /* otherwise a new registry record (hive memory) */
     wb_tagheap_block *blk = (wb_tagheap_block *)wb_hive_emit(&h->blocks);
     if (!blk) return NULL;
-    blk->base = (unsigned char *)malloc(h->block_cap);
+    size_t cap = need > h->block_cap ? need : h->block_cap;
+    blk->base = (unsigned char *)malloc(cap);
     if (!blk->base) { wb_hive_drop(&h->blocks, blk); return NULL; }
-    blk->cap = h->block_cap; blk->used = 0; blk->tag = tag; blk->in_use = 1;
+    blk->cap = cap; blk->used = 0; blk->tag = tag; blk->in_use = 1;
     return blk;
 }
 
@@ -69,11 +71,16 @@ void *wb_tagheap_alloc(wb_tagheap *h, uint32_t tag, size_t bytes, size_t align) 
 
     wb_tagheap_tag *t = wb_tagheap_find_tag(h, tag, 1);
     if (!t) return NULL;
+    /* the worst-case fit for this request: the base may sit anywhere in the block, so the block
+     * must hold the alignment padding as well as the bytes. block_cap is the default chunk size,
+     * not a maximum -- a request larger than it gets a block of its own size, because the header
+     * documents no maximum and a refusal here is an invisible failure at the call site. */
+    size_t need = bytes + align - 1;
     if (t->budget && t->used + bytes > t->budget) { t->over = 1; return NULL; }
 
     wb_tagheap_block *blk = t->cur;
     if (!blk || !blk->in_use) {
-        blk = wb_tagheap_block_new(h, tag);
+        blk = wb_tagheap_block_new(h, tag, need);
         if (!blk) return NULL;
         t->cur = blk;
     }
@@ -88,7 +95,7 @@ void *wb_tagheap_alloc(wb_tagheap *h, uint32_t tag, size_t bytes, size_t align) 
          * block, three live 60-byte allocations all came back as one pointer and the first
          * two were silently overwritten. Only reset_tag clears in_use. */
         t->cur = NULL;
-        blk = wb_tagheap_block_new(h, tag);
+        blk = wb_tagheap_block_new(h, tag, need);
         if (!blk) return NULL;
         t->cur = blk;
         cur = (uintptr_t)blk->base;
@@ -113,7 +120,7 @@ void wb_tagheap_reset_tag(wb_tagheap *h, uint32_t tag) {
     if (!h) return;
     wb_hive_foreach(&h->blocks, wb_tagheap_reset_block, &tag);
     wb_tagheap_tag *t = wb_tagheap_find_tag(h, tag, 0);
-    if (t) { t->used = 0; t->cur = NULL; }
+    if (t) { t->used = 0; t->cur = NULL; t->over = 0; }
 }
 
 size_t wb_tagheap_used(const wb_tagheap *h, uint32_t tag) {

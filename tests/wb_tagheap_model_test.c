@@ -16,6 +16,7 @@
 #include "wb_tagheap.h"
 #include "wb_hive.h"
 
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,6 +52,36 @@ static int overlaps(const model *m, const unsigned char *p, size_t len, const vo
         if (p < r->p + r->len && r->p < p + len) return 1;
     }
     return 0;
+}
+
+/* ---- per-thread heaps: accounting is private, the bytes are not ----
+ * Each worker records its own results in its own slot; nothing shared is incremented, because a
+ * shared counter inside a callback is a read-modify-write race (that mistake has already made a
+ * correct partition look wrong in this suite). */
+enum { NTH = 4, PER_THREAD = 150, TH_SIZE = 48, TH_TAG = 20 };
+
+typedef struct { wb_tagheap *heap; unsigned char *first; size_t expect; int ok; } tinfo;
+static tinfo g_ti[NTH];
+
+static void *th_worker(void *arg)
+{
+    int i = (int)(intptr_t)arg;
+    wb_tagheap *hp = wb_tagheap_thread();
+    g_ti[i].heap = hp;
+    if (!hp) { g_ti[i].ok = 0; return NULL; }
+
+    size_t expect = 0;
+    int ok = 1;
+    for (int k = 0; k < PER_THREAD; k++) {
+        unsigned char *p = (unsigned char *)wb_tagheap_thread_alloc(TH_TAG, TH_SIZE, 16);
+        if (!p) { ok = 0; break; }
+        memset(p, (unsigned char)(0x40 + i), TH_SIZE);
+        if (k == 0) g_ti[i].first = p;
+        expect += TH_SIZE;
+    }
+    g_ti[i].expect = expect;
+    g_ti[i].ok = ok && wb_tagheap_used(hp, TH_TAG) == expect;
+    return NULL;
 }
 
 int main(void)
@@ -136,10 +167,69 @@ int main(void)
     CHECK(again != NULL, "the tag works again after a reset");
     CHECK(((uintptr_t)again & 63) == 0, "alignment still holds after a reset");
 
-    /* ---- zero-byte and oversized requests are refused, not half-done ---- */
+    /* ---- zero-byte is refused; a request larger than the block cap is served ---- */
     CHECK(wb_tagheap_alloc(&h, 1, 0, 8) == NULL, "a zero-byte allocation is refused");
-    CHECK(wb_tagheap_alloc(&h, 1, 100000, 8) == NULL,
-          "a request larger than a block is refused");
+    {
+        wb_tagheap bh;
+        CHECK(wb_tagheap_init(&bh, 64) == 0, "oversize heap init (64-byte default block)");
+        unsigned char *big = (unsigned char *)wb_tagheap_alloc(&bh, 1, 100000, 8);
+        CHECK(big != NULL, "a request far larger than the block cap is served, not refused");
+        if (big) {
+            CHECK(((uintptr_t)big & 7u) == 0, "the oversized allocation is aligned");
+            CHECK(wb_tagheap_used(&bh, 1) == 100000, "it is accounted at its full size");
+            big[0] = 0x11; big[50000] = 0x22; big[99999] = 0x33;
+            CHECK(big[0] == 0x11 && big[50000] == 0x22 && big[99999] == 0x33,
+                  "the oversized allocation is writable end to end");
+        }
+        wb_tagheap_free(&bh);
+    }
+
+    /* ---- over-budget is an epoch flag: a reset starts clean ---- */
+    {
+        wb_tagheap o;
+        CHECK(wb_tagheap_init(&o, 128) == 0, "epoch heap init");
+        wb_tagheap_set_budget(&o, 5, 100);
+        CHECK(wb_tagheap_alloc(&o, 5, 80, 8) != NULL, "a fitting allocation succeeds under budget");
+        CHECK(wb_tagheap_alloc(&o, 5, 80, 8) == NULL, "the allocation that would cross the budget is refused");
+        CHECK(wb_tagheap_over(&o, 5) == 1, "the refusal sets over");
+        wb_tagheap_reset_tag(&o, 5);
+        CHECK(wb_tagheap_over(&o, 5) == 0, "reset clears over: the next frame is not condemned");
+        CHECK(wb_tagheap_used(&o, 5) == 0, "reset zeroes used");
+        CHECK(wb_tagheap_alloc(&o, 5, 80, 8) != NULL, "the tag allocates in the new epoch");
+        wb_tagheap_free(&o);
+    }
+
+    /* ---- per-thread heaps: private accounting, shared bytes ---- */
+    {
+        pthread_t th[NTH];
+        for (int i = 0; i < NTH; i++) pthread_create(&th[i], NULL, th_worker, (void *)(intptr_t)i);
+        for (int i = 0; i < NTH; i++) pthread_join(th[i], NULL);
+
+        int own = 1, distinct = 1, readable = 1;
+        for (int i = 0; i < NTH; i++) {
+            if (!g_ti[i].ok) own = 0;
+            if (!g_ti[i].heap || (i && g_ti[i].heap == g_ti[0].heap)) distinct = 0;
+            /* the bytes written by a worker are ordinary process memory: readable here */
+            if (!g_ti[i].first) { readable = 0; continue; }
+            for (int b = 0; b < TH_SIZE; b++)
+                if (g_ti[i].first[b] != (unsigned char)(0x40 + i)) readable = 0;
+        }
+        CHECK(own, "each thread's used() equals the bytes it asked for on its own heap");
+        CHECK(distinct, "the workers' heaps are distinct instances");
+        CHECK(readable, "bytes a worker wrote are intact and readable after it exits");
+
+        /* the main thread's heap never saw any of it */
+        CHECK(wb_tagheap_thread() != NULL, "the main thread still has its own heap");
+        CHECK(wb_tagheap_used(wb_tagheap_thread(), TH_TAG) == 0,
+              "a worker's 7200 bytes are invisible in the main thread's accounting");
+
+        /* resetting a tag on this thread does not touch a worker's heap */
+        wb_tagheap_thread_reset(TH_TAG);
+        int untouched = 1;
+        for (int i = 0; i < NTH; i++)
+            if (!g_ti[i].heap || wb_tagheap_used(g_ti[i].heap, TH_TAG) != g_ti[i].expect) untouched = 0;
+        CHECK(untouched, "thread_reset() only clears the calling thread's heap");
+    }
 
     wb_tagheap_free(&h);
     printf("%d checks, %d failed\n", g_pass, g_fail);
