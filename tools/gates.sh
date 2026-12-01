@@ -1,0 +1,103 @@
+#!/bin/sh
+# gates.sh -- run every gate, add up the checks each one reports, and insist the
+# total is the number the README sells.
+#
+# The point is the last part. "5268 checks" in a README is a claim until something
+# fails when it stops being true; this is that something, so the count cannot drift
+# away from the code without a red build.
+#
+#   ./tools/gates.sh              # after `make test`; compares against README.md
+#   ./tools/gates.sh --expect 5268
+#   BUILD=build/san ./tools/gates.sh     # same sum, for the sanitizer binaries
+#
+# POSIX sh + sed: cmd has neither, so this runs where CI runs (and in git-bash),
+# while `make check` stays the portable entry point.
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+BUILD=${BUILD:-build}
+EXPECT=${EXPECT:-}
+
+with_exe() {
+    case "$(uname -s 2>/dev/null || echo unknown)" in
+        *_NT-*|MINGW*|MSYS*|CYGWIN*) printf '%s.exe' "$1" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+if [ "${1:-}" = "--expect" ]; then
+    EXPECT=${2:?--expect needs a number}
+elif [ $# -gt 0 ]; then
+    echo "usage: $0 [--expect N]" >&2
+    exit 2
+fi
+
+if [ -z "$EXPECT" ]; then
+    # the README's headline claim, matched exactly: "**5268 adversarial checks**"
+    EXPECT=$(tr -d '\r' < README.md | grep -o '[0-9][0-9]* adversarial checks' | head -n 1 | cut -d' ' -f1)
+    [ -n "${EXPECT:-}" ] || { echo "gates: no check count found in README.md" >&2; exit 2; }
+    source="README.md"
+else
+    source="--expect"
+fi
+
+# the counted gates: each prints "<n> checks, <m> failed"
+GATES="test_hive test_tagheap test_budget test_frame test_atomic test_tls test_pool test_threadheap"
+# gates that only have to exit 0 (they assert internally and exit nonzero on failure)
+EXIT_GATES="spatial_hash check_vendored"
+
+total=0
+failed=0
+missing=0
+for g in $GATES; do
+    bin="$BUILD/$(with_exe "$g")"
+    if [ ! -x "$bin" ]; then
+        echo "gates: missing $bin (run make test first)" >&2
+        missing=$((missing + 1))
+        continue
+    fi
+    line=$("$bin" | sed -n 's/^\([0-9][0-9]*\) checks, \([0-9][0-9]*\) failed$/\1 \2/p' | tail -n 1)
+    if [ -z "$line" ]; then
+        echo "gates: $g printed no check summary" >&2
+        failed=$((failed + 1))
+        continue
+    fi
+    n=${line% *}
+    f=${line#* }
+    total=$((total + n))
+    failed=$((failed + f))
+    printf '  %-22s %5s checks  %1s failed\n' "$g" "$n" "$f"
+done
+
+for g in $EXIT_GATES; do
+    bin="$BUILD/$(with_exe "$g")"
+    if [ ! -x "$bin" ]; then
+        echo "gates: missing $bin (run make test first)" >&2
+        missing=$((missing + 1))
+        continue
+    fi
+    # --skip-ok: "nothing to check" (no vendored consumer) is acceptable here, drift is not
+    if "$bin" --skip-ok >/dev/null 2>&1; then
+        printf '  %-22s %5s         exit 0\n' "$g" "run"
+    else
+        echo "gates: $g exited nonzero" >&2
+        failed=$((failed + 1))
+    fi
+done
+
+[ "$missing" -eq 0 ] || { echo "gates: $missing gate(s) missing" >&2; exit 2; }
+
+printf '%s\n' "  ----------------------------------------------------"
+printf '  %-22s %5s checks  %1s failed   (%s)\n' "total" "$total" "$failed" "$source"
+
+if [ "$failed" -ne 0 ]; then
+    echo "GATES FAIL: $failed failed check(s)"
+    exit 1
+fi
+if [ "$total" -ne "$EXPECT" ]; then
+    echo "GATES FAIL: $total checks measured, $EXPECT claimed ($source)"
+    echo "           either a gate lost coverage or the claim is stale -- fix whichever is wrong"
+    exit 1
+fi
+echo "GATES PASS: $total checks, 0 failed, claim verified"

@@ -1,0 +1,46 @@
+name: gates
+
+# Two platforms, because "C11 and portability" is a claim until a second OS builds it:
+#   linux  -- gcc and clang, plus the sanitizer suite and the README check-count assertion
+#   windows-- MSYS2/MinGW with cmd as make's shell, i.e. the default shell on a Windows box
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - name: build + every gate
+        run: make CC=${{ matrix.cc }} check
+      - name: the README's check count is earned
+        run: sh tools/gates.sh
+      - name: ASan + UBSan
+        run: make CC=${{ matrix.cc }} san
+      - name: benchmark target compiles and runs
+        run: make CC=${{ matrix.cc }} bench && ./build/bench
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            make
+            mingw-w64-x86_64-gcc
+      - name: build + every gate (cmd as make's shell)
+        shell: msys2 {0}
+        run: make check
+      - name: the README's check count is earned
+        shell: msys2 {0}
+        run: sh tools/gates.sh

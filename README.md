@@ -13,11 +13,11 @@ e->target = wb_hive_emit(&entities);   /* point at it forever; nothing ever move
 wb_hive_drop(&entities, e);            /* O(1): one skip byte + one freelist entry */
 ```
 
-C11, no dependencies, no global state. `make` builds it; `make test` runs **5254 adversarial checks**.
+C11, no dependencies, no global state. `make` builds it; `make test` runs **5268 adversarial checks**.
 
 ```sh
 git clone https://github.com/waefrebeorn/WuBuHIVE && cd WuBuHIVE
-make && make test                                    # 5254 checks, 0 failed
+make && make test                                    # 5268 checks, 0 failed
 make bench                                           # the numbers quoted below
 cp -r templates/starter ~/myproject && cd ~/myproject && make && ./starter
 ```
@@ -176,14 +176,21 @@ lifetime bugs, not for replacing ownership.
 
 ```sh
 make          # build build/libwubuhive.a
+make check    # every gate + the starter template: the portable green light
 make test     # run every gate
 make bench    # the measurements above
 make starter  # build the template, so the docs cannot drift from what compiles
-make san      # every gate + the example under ASan+UBSan
+make san      # every gate + the example under ASan+UBSan (needs a sanitizer runtime)
+sh tools/gates.sh   # run the gates and assert the check count below is still true
 ```
 
+`make check` is the target to run on any toolchain. `make san` is deliberately separate: a toolchain with no
+`libasan`/`libubsan` (this box's MSYS2 gcc ships neither) cannot run it, so the target names the missing library and
+**exits 2** instead of passing quietly — a skip that looks like a pass is how "verified" becomes a lie. CI runs the real
+thing on Linux with both gcc and clang.
+
 `make test` runs eight gates: `test-hive`, `test-tagheap`, `test-budget`, `test-frame`, `test-atomic`, `test-tls`,
-`test-pool`, `test-threadheap` — **5254 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
+`test-pool`, `test-threadheap` — **5268 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
 boundaries, double-drop, unknown-pointer drop, freelist exhaustion and recycling, address stability across churn,
 destructor counts under `clear_with`, scrambled drop order, NULL callbacks, and `wb_hive_validate` catching a corrupted
 live count, an unsorted block index, and a short index (`-1`…`-5`).
@@ -194,10 +201,14 @@ canonical and vendored hashes and the exact `cp` to fix it; on a machine with no
 as a skip, never a pass. `WUBU_HIVE_CONSUMERS="/a /b"` points it wherever the copies live.
 
 `make san` builds the same gates plus the example under **AddressSanitizer and UndefinedBehaviorSanitizer** and runs
-all nine: every one is clean (no leaks, no UB reports). That target exists because its first run found a real bug — the
-suite itself dropped three elements that still owned `strdup`ed strings, which is precisely the `drop`-is-not-a-
-destructor hazard this README lists under "the three things people get wrong". The leak was in the test, the lesson was
-in the library.
+all nine. That target exists because its first run found a real bug — the suite itself dropped three elements that still
+owned `strdup`ed strings, which is precisely the `drop`-is-not-a-destructor hazard this README lists under "the three
+things people get wrong". The leak was in the test, the lesson was in the library. It is enforced in CI on Linux/gcc and
+Linux/clang; where the runtime is missing the target refuses rather than reporting a clean run it did not have.
+
+**The check count is enforced, not asserted.** `tools/gates.sh` runs every counted gate, sums what each one reports, and
+fails when the total stops matching this README — so the number can only move when the code does. It is also what made
+the drift visible when validated handles landed and the claim still said 5254.
 
 `wb_hive_validate` is the gate to call from your own tests: it checks every invariant and returns the first violation
 as a negative code.
@@ -205,6 +216,13 @@ as a negative code.
 On Windows the threaded gates link winpthreads statically (`PTHREAD := -static` in the Makefile). The static
 `libpthread.a` still imports `libwinpthread-1.dll` through emutls, so only `-static` removes the dependency — and this
 machine's Code Integrity policy blocks that DLL outright.
+
+**Building on Windows.** The Makefile selects its recipes per platform instead of assuming a POSIX shell: on
+`Windows_NT` it runs under `cmd.exe`, creates directories with the shell builtin, normalises `/` to `\` for executable
+paths and drops the `./` prefix. All three matter, and the directory one is worse than cosmetic — a bundled `mkdir.exe`
+ahead of the real one on PATH fails with *Access is denied*, which aborted the build before the first file compiled, and
+`./build/x.exe` is not a runnable path under `cmd`. Use `mingw32-make` (`make` is not on PATH in a stock MSYS2 shell),
+and prefer the make targets over typing binary paths by hand.
 
 ## Portability
 

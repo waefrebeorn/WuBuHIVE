@@ -1,3 +1,25 @@
+## 2026-12-01 (build + gates)
+
+- **The build is portable, not POSIX-only.** Recipes are selected per platform: `cmd.exe` on `Windows_NT`, `sh`
+  elsewhere. Directory creation uses the shell builtin, executable paths get `\` and no `./`, the `.exe` suffix and
+  `-static` pthread link are platform variables. Before this, `mingw32-make` died before compiling anything: a bundled
+  `mkdir.exe` ahead of the real one on PATH returns *Access is denied*, `./build/x.exe` is not a runnable path under
+  `cmd`, and `build\` never got created.
+- **`make check`** = every gate + the starter template (portable). **`make check-all`** = check + sanitizers.
+- **`make san` probes instead of assuming.** It asks `$(CC) -print-file-name=libasan.*`; with no runtime it names the
+  missing library and exits 2 rather than dying in the linker or, worse, passing quietly. CI runs the real suite on
+  Linux for gcc and clang.
+- **The check count is enforced.** `tools/gates.sh` runs the counted gates, sums what they report, and fails when the
+  total no longer equals the number in `README.md`. Its first real catch: validated handles took the suite to 5268
+  while the README still claimed 5254.
+- **`tools/check_vendored.c` replaces `check_vendored.sh`.** The drift gate now runs under `cmd.exe`, where `sh` on
+  PATH is a bundled git sh the OS refuses to execute. SHA-256 is in-tree (no `sha256sum`/`cut`/`cmp`) and verified
+  against 9 vectors including the 55/56/64-byte padding boundaries. Directory detection uses `stat`, not
+  `fopen("<dir>/.")` — the latter never matches on Windows, which would have turned the gate into a permanent SKIP.
+  `--skip-ok` keeps "no consumer on this machine" (77) a skip for make while drift still fails.
+- **`.github/workflows/gates.yml`**: Linux/gcc, Linux/clang (check, count assertion, san, bench) and Windows via
+  MSYS2/MinGW with `cmd` as make's shell.
+
 ## 2026-12-01 (latest)
 
 - **Handles**: `wb_hive_init_handles`, `wb_hive_handle_of`, `wb_hive_handle_get`, `wb_hive_handle_drop`. Generation
