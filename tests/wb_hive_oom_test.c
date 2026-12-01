@@ -160,17 +160,21 @@ int main(void)
         wb_hive h;
         memset(&h, 0, sizeof h);
         g_alloc_calls = 0; g_failures = 0; g_fail_at = 0; g_outstanding = 0;
-        wb_hive_init_handles(&h, 16, 4, 0);          /* freelist capacity starts at 16 */
-        void *p[17];
+        /* The scenario is "fill the freelist exactly, then make one more drop need growth". Both numbers come from
+         * the capacity constant, not from a literal: hardcoding 16/17 is how this test would silently stop testing the
+         * boundary the day the initial capacity changes. */
+        enum { CAP = (int)WB_HIVE_INITIAL_FREE_CAP };
+        wb_hive_init_handles(&h, (size_t)CAP, 4, 0);
+        void *p[CAP + 1];
         int n = 0;
-        for (int i = 0; i < 17; i++) { p[i] = wb_hive_emit(&h); if (!p[i]) break; n++; }
-        CHECK(n == 17, "17 elements fit");
-        for (int i = 0; i < 16; i++) wb_hive_drop(&h, p[i]);   /* exactly fills the freelist, no growth */
+        for (int i = 0; i <= CAP; i++) { p[i] = wb_hive_emit(&h); if (!p[i]) break; n++; }
+        CHECK(n == CAP + 1, "capacity+1 elements fit");
+        for (int i = 0; i < CAP; i++) wb_hive_drop(&h, p[i]);   /* exactly fills the freelist, no growth */
         CHECK(wb_hive_validate(&h) == 0, "the hive validates with the freelist full");
 
         g_fail_at = g_alloc_calls + 1;                 /* the next allocation is the freelist's growth */
         size_t before = wb_hive_live(&h);
-        wb_hive_drop(&h, p[16]);
+        wb_hive_drop(&h, p[CAP]);
         CHECK(g_failures == 1, "the drop needed a freelist growth, and it was made to fail");
         CHECK(wb_hive_live(&h) == before, "so the drop is refused: the element stays live");
         CHECK(wb_hive_validate(&h) == 0, "and the block keeps its append invariant");

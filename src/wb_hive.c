@@ -182,6 +182,11 @@ void *wb_hive_handle_get(wb_hive *h, wb_hive_handle hh) {
     return hh.block->elems + hh.slot * h->elem_size;
 }
 
+void *wb_hive_elem_at(const wb_hive *h, const wb_hive_block *b, size_t slot) {
+    if (!h || !b || slot >= b->cap) return NULL;
+    return (void *)(b->elems + slot * h->elem_size);
+}
+
 int wb_hive_handle_drop(wb_hive *h, wb_hive_handle hh) {
     if (!wb_hive_handle_get(h, hh)) return -1;
     wb_hive_drop_at(h, hh.block, hh.slot);

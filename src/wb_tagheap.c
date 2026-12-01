@@ -32,7 +32,7 @@ void wb_tagheap_free(wb_tagheap *h) {
     for (wb_hive_block *b = h->blocks.head; b; b = b->next)
         for (size_t s = 0; s < b->cap; s++)
             if (b->skip[s] == 0) {
-                wb_tagheap_block *blk = (wb_tagheap_block *)(b->elems + s * h->blocks.elem_size);
+                wb_tagheap_block *blk = (wb_tagheap_block *)wb_hive_elem_at(&h->blocks, b, s);
                 free(blk->base);
                 blk->base = NULL;
             }
@@ -45,7 +45,7 @@ static wb_tagheap_block *wb_tagheap_block_new(wb_tagheap *h, uint32_t tag, size_
     for (wb_hive_block *b = h->blocks.head; b; b = b->next)
         for (size_t s = 0; s < b->cap; s++)
             if (b->skip[s] == 0) {
-                wb_tagheap_block *blk = (wb_tagheap_block *)(b->elems + s * h->blocks.elem_size);
+                wb_tagheap_block *blk = (wb_tagheap_block *)wb_hive_elem_at(&h->blocks, b, s);
                 if (!blk->in_use) {
                     size_t cap = need > h->block_cap ? need : h->block_cap;
                     if (blk->base && blk->cap < cap) { free(blk->base); blk->base = NULL; }

@@ -20,6 +20,11 @@
   -Wstrict-prototypes -Wmissing-prototypes -Werror`; it is a CI step on all four legs.
 - **A literal `
 ` in the Makefile's gate list** (an escaped newline pasted as text, not a line continuation) is gone.
+- **`-Wcast-align` under clang was a true positive**, not a warning to silence: `wb_tagheap` reached into the hive's
+  `unsigned char *` storage and cast it straight to `wb_tagheap_block *`, claiming char alignment for bytes that have
+  malloc's. `wb_hive_elem_at()` returns the slot as `void *` so the consumer gets a typed pointer without a
+  weaker-alignment cast. Named the remaining sizing literals in `tools/bench.c` and `examples/spatial_hash.c`, and
+  made the hive OOM boundary test size itself from `WB_HIVE_INITIAL_FREE_CAP`.
 - New gate `test-threadheap-life` (15 checks). Suite total **23613**; sanitizer coverage 19 binaries.
 
 ## 2026-12-01 (tagheap: no free(ptr), so the failure paths differ)

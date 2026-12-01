@@ -22,6 +22,15 @@
 #include <string.h>
 
 #define GRID 32                       /* 32 x 32 cells */
+
+/* What the example is made of. Named because the hash's bucket count, the entity block size and the entity count are
+ * the three numbers that decide whether this example stresses collisions -- they were literals at four sites. */
+enum {
+    MAP_INITIAL_BUCKETS = 4,
+    ENTITY_BLOCK_CAP    = 512,
+    ENTITY_COUNT        = 4000
+};
+
 #define CELL 6.0f                     /* world units per cell */
 
 typedef struct {
@@ -44,7 +53,7 @@ static int cell_of(float v) {
 
 static int bucket_push(bucket *b, entity *e) {
     if (b->n == b->cap) {
-        size_t nc = b->cap ? b->cap * 2 : 4;
+        size_t nc = b->cap ? b->cap * 2u : (size_t)MAP_INITIAL_BUCKETS;
         entity **nv = (entity **)realloc(b->items, nc * sizeof(*nv));
         if (!nv) return -1;
         b->items = nv; b->cap = nc;
@@ -85,11 +94,11 @@ static int count_within(const wb_hive *h, float x, float y, float radius) {
 
 int main(void) {
     wb_hive ents;
-    if (wb_hive_init(&ents, sizeof(entity), 512) != 0) return 1;
+    if (wb_hive_init(&ents, sizeof(entity), ENTITY_BLOCK_CAP) != 0) return 1;
 
     /* 1 + 2: emit 4000 entities, and let the buckets keep bare pointers to them */
-    const int N = 4000;
-    entity *all[4000];
+    const int N = ENTITY_COUNT;
+    entity *all[ENTITY_COUNT];
     unsigned long long r = 0x2545F4914F6CDD1Dull;
     for (int i = 0; i < N; i++) {
         entity *e = (entity *)wb_hive_emit(&ents);

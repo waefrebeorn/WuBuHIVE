@@ -125,7 +125,13 @@ int  wb_hive_init_handles(wb_hive *h, size_t elem_size, size_t block_cap, size_t
 
 wb_hive_handle wb_hive_handle_of(wb_hive *h, void *elem);          /* {NULL,0,0} if unknown */
 void          *wb_hive_handle_get(wb_hive *h, wb_hive_handle hh);  /* NULL if stale */
-int            wb_hive_handle_drop(wb_hive *h, wb_hive_handle hh); /* 0 dropped, -1 stale */
+int            wb_hive_handle_drop(wb_hive *h, wb_hive_handle hh);
+
+/* Address of slot `slot` in block `b`, as untyped storage. A block's bytes come from calloc, so they carry malloc's
+ * alignment; consumers that store a struct in a hive element get a properly typed pointer from here instead of
+ * casting `unsigned char *` (which asserts the weaker alignment and is what -Wcast-align rightly rejects). Returns
+ * NULL when the slot is out of range for the block. */
+void          *wb_hive_elem_at(const wb_hive *h, const wb_hive_block *b, size_t slot); /* 0 dropped, -1 stale */
 void wb_hive_clear(wb_hive *h);
 
 /* Acquire a live element slot (contents undefined), or NULL when out of memory.

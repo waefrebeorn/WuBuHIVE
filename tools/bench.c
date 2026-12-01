@@ -24,13 +24,21 @@ static double now_s(void) { return (double)clock() / (double)CLOCKS_PER_SEC; }
 
 static volatile long g_sink;   /* stops the optimiser deleting the work */
 
+/* Benchmark parameters, named: a 5M-element churn at a 256-slot block is the decode-path shape being modelled, and a
+ * reader had to reverse-engineer that from two literals in three places. */
+enum {
+    BENCH_ELEMS     = 5000000,   /* elements pushed through the hive */
+    BENCH_BLOCK_CAP = 256,       /* slots per hive block for the churn cases */
+    BENCH_REPS      = 10         /* repeats for the measured loop */
+};
+
 int main(void) {
-    const long N = 5000000;
+    const long N = BENCH_ELEMS;
 
     /* 1. hive churn: one slot recycled N times -- the decode-path shape */
     {
         wb_hive h;
-        if (wb_hive_init(&h, sizeof(elem), 256) != 0) return 1;
+        if (wb_hive_init(&h, sizeof(elem), BENCH_BLOCK_CAP) != 0) return 1;
         elem *e;
         double t0 = now_s();
         for (long i = 0; i < N; i++) {
@@ -64,7 +72,7 @@ int main(void) {
     /* 3. growth without recycling: pure block allocation */
     {
         wb_hive h;
-        if (wb_hive_init(&h, sizeof(elem), 256) != 0) return 1;
+        if (wb_hive_init(&h, sizeof(elem), BENCH_BLOCK_CAP) != 0) return 1;
         double t0 = now_s();
         for (long i = 0; i < N; i++) {
             elem *e = (elem *)wb_hive_emit(&h);
@@ -79,7 +87,7 @@ int main(void) {
         /* 4. iteration over the same hive */
         size_t n = 0;
         double t2 = now_s();
-        for (int rep = 0; rep < 10; rep++) {
+        for (int rep = 0; rep < BENCH_REPS; rep++) {
             n = 0;
             for (wb_hive_block *b = h.head; b; b = b->next)
                 for (size_t s = 0; s < b->cap; s++)
@@ -87,7 +95,7 @@ int main(void) {
         }
         double t3 = now_s();
         printf("hive    iterate     %8.3f ns/elem (%zu elems x10 passes)\n",
-               (t3 - t2) * 1e9 / (double)(n * 10), n);
+               (t3 - t2) * 1e9 / (double)(n * BENCH_REPS), n);
         wb_hive_clear(&h);
     }
 
@@ -98,7 +106,7 @@ int main(void) {
     {
         const long M = 300000;
         wb_hive h;
-        if (wb_hive_init(&h, sizeof(elem), 256) != 0) return 1;
+        if (wb_hive_init(&h, sizeof(elem), BENCH_BLOCK_CAP) != 0) return 1;
         void **v = (void **)malloc((size_t)M * sizeof(void *));
         if (!v) return 1;
         for (long i = 0; i < M; i++) v[i] = wb_hive_emit(&h);
@@ -140,7 +148,7 @@ int main(void) {
     {
         const long M = 300000;
         wb_hive h;
-        if (wb_hive_init(&h, sizeof(elem), 256) != 0) return 1;
+        if (wb_hive_init(&h, sizeof(elem), BENCH_BLOCK_CAP) != 0) return 1;
         wb_hive_slot *v = (wb_hive_slot *)malloc((size_t)M * sizeof *v);
         if (!v) return 1;
         for (long i = 0; i < M; i++) {          /* record the handle at emit time */
@@ -163,7 +171,7 @@ int main(void) {
     {
         const long M = 1000000;
         wb_hive h;
-        if (wb_hive_init(&h, sizeof(elem), 256) != 0) return 1;
+        if (wb_hive_init(&h, sizeof(elem), BENCH_BLOCK_CAP) != 0) return 1;
         void **v = (void **)malloc((size_t)M * sizeof(void *));
         if (!v) return 1;
         for (long i = 0; i < M; i++) v[i] = wb_hive_emit(&h);
@@ -176,7 +184,7 @@ int main(void) {
         /* now walk it: 50% of slots are holes */
         size_t live = 0;
         double t0 = now_s();
-        for (int rep = 0; rep < 10; rep++) {
+        for (int rep = 0; rep < BENCH_REPS; rep++) {
             live = 0;
             for (wb_hive_block *b = h.head; b; b = b->next)
                 for (size_t s2 = 0; s2 < b->cap; s2++) {
