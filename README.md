@@ -1,92 +1,172 @@
 # WuBuHIVE
 
-**The hive memory substrate, extracted from the WWW engine for reuse across all
-wubu projects.**
+**Stable-address storage with O(1) erase** — the substrate for anything that creates and destroys objects constantly and
+must keep pointing at them afterwards. Extracted from the wubuwizard/slermes engine; used across ~WuBu~.
 
-The hive is the answer to a question every engine asks eventually: *where does
-mutable state with stable addresses live?* A FIFO ring gives you stable addresses
-but no random erase. A linked list gives you erase but no locality and a malloc
-per node. `malloc`/`free` gives you nothing stable at all.
+```c
+wb_hive entities;
+wb_hive_init(&entities, sizeof(entity), 256);
+
+entity *e = wb_hive_emit(&entities);   /* the address is stable until drop */
+e->target = wb_hive_emit(&entities);   /* point at it forever; nothing ever moves */
+
+wb_hive_drop(&entities, e);            /* O(1): one skip byte + one freelist entry */
+```
+
+C11, no dependencies, no global state. `make` builds it; `make test` runs **5254 adversarial checks**.
+
+```sh
+git clone https://github.com/waefrebeorn/WuBuHIVE && cd WuBuHIVE
+make && make test                                    # 5254 checks, 0 failed
+make bench                                           # the numbers quoted below
+cp -r templates/starter ~/myproject && cd ~/myproject && make && ./starter
+```
+
+> **~WuBu~ AGI** — one system, many repositories. This is the **hive memory substrate**. The Body is
+> [WuBuOS](https://github.com/waefrebeorn/WuBuOS), the Brain wubuwizard, the Compiler WuBuNOS.
+
+---
+
+## The problem
+
+You need a container of mutable objects where **an object's address never changes** and objects are **created and
+destroyed constantly**. Every obvious container fails one half of that:
+
+| container | stable address | random erase | locality | cost per object |
+|---|---|---|---|---|
+| `malloc`/`free` per object | yes | yes | **no** | allocator call, fragmentation |
+| linked list | yes | yes | **no** | a node + a pointer chase per step |
+| FIFO ring | yes | **no** | yes | — |
+| `vector` + swap-erase | **no** — the swap moves the last element | yes | yes | `memmove` growth |
+| `vector` + tombstones, compact later | no — compaction invalidates everything | yes | yes | two passes |
+| **the hive** | **yes** | **yes** | **yes** | one skip byte + one freelist entry |
 
 The hive is **linked fixed blocks + a skipfield + a freelist**:
 
 ```
 struct block {
-    unsigned char *elems;   // inline storage, cap * elem_size
-    uint8_t       *skip;    // skipfield: 1 = erased, 0 = live
-    size_t         live, cap;
-    struct block  *next;
+    unsigned char  *elems;   /* cap * elem_size, inline storage */
+    uint8_t        *skip;    /* one byte per slot: 0 live, 1 erased */
+    size_t          live, cap;
+    struct block   *next;
 };
 ```
 
-- **Stable slots.** A live element's address never moves. No compaction, no
-  invalidation, no handles going stale.
-- **O(1) amortised insert.** Reuse a freelist slot, else append to the tail
-  block, else open a new block.
-- **O(1) erase.** Set the skip byte, push the slot on the freelist.
-- **Cache-friendly iteration.** The skipfield skips holes in one read per slot,
-  and each block is a contiguous element array.
-- **A hint makes drops O(1).** The block of the most recent emit/drop is
-  remembered; drops usually reverse the emits, so the common case is one range
-  check instead of a block scan.
+Elements are stored **inline** in their block, so a block is an ordinary array and iteration walks memory sequentially.
+Erasing moves nothing: it sets one byte and pushes the slot onto a LIFO freelist, which the next emit pops. Nothing is
+ever compacted, so **an address handed out by `wb_hive_emit` stays valid until `wb_hive_drop`**.
 
-Slermed from the wubuwizard/slermes HIVE (`wubu_hive.c`) and re-cut as a
-standalone library. In wubuwizard and slermes the hive replaces FIFO rings for
-exactly this reason; this is that code, cleaned up and gated.
+That stability is the product. It means you can store raw pointers to elements in other structures — parent links,
+queues, spatial-hash buckets, listener lists — and never repair them.
 
-> **~WuBu~ AGI** — one system, many repositories. This is the **hive memory substrate**. The Body is [WuBuOS](https://github.com/waefrebeorn/WuBuOS), the Brain wubuwizard, the Compiler WuBuNOS.
+## Guarantees
+
+- **Stable slots.** A live element's address never moves. No compaction, no handles going stale.
+- **O(1) amortised insert.** Reuse a freelist slot, else append to the tail block, else open a new block.
+- **O(1) erase** (`wb_hive_drop_at` with a handle) and **O(log blocks)** by bare pointer (`wb_hive_drop`, binary search
+  over a sorted block index — see the numbers).
+- **Cache-friendly iteration.** Contiguous element arrays; the skipfield skips holes one byte at a time.
+- **Configuration survives `clear`.** `clear` is a content reset, not a de-initialisation.
 
 ## Modules
 
 | Module | What it is | Depends on |
 |---|---|---|
-| `wb_hive` | linked fixed blocks + skipfield + freelist | — |
-| `wb_tagheap` | Naughty Dog tagged-lifetime heaps over hive memory, per-thread | `wb_hive`, `wb_tls` |
+| `wb_hive` | linked fixed blocks + skipfield + freelist + sorted block index | — |
+| `wb_tagheap` | Naughty Dog tagged-lifetime heaps (`alloc(tag, bytes, align)`, `reset_tag`) over hive memory, per-thread | `wb_hive`, `wb_tls` |
+| `wb_frame` | bump allocator over caller-provided storage, reset in one store | — |
+| `wb_pool` | worker pool: `submit` fire-and-forget, `wait`, `map(fn, n, nslots)` for data-parallel loops | `wb_hive`, pthread |
 | `wb_budget` | named byte budgets that fail the build when exceeded | — |
-| `wb_frame` | bump allocator reset once per frame | — |
 | `wb_tls` | one pointer per thread, portably | — |
 | `wb_atomic` | explicit memory-ordering wrappers | — |
-| `wb_pool` | worker pool whose job queue is hive memory | `wb_hive`, pthread |
+
+Headers are in `include/`, each self-contained and documented where it is declared.
+
+## Numbers
+
+`make bench` — single-threaded, 5 Mops, i7-14650HX. Reproduce it: a benchmark nobody runs is a claim, not evidence.
+
+| operation | cost | note |
+|---|---|---|
+| hive emit + drop, one slot recycled | **6.3 ns** (158 Mops/s) | `allocs=1, reuses=4999999` |
+| `malloc` + `free`, same cycle | 5.1 ns (198 Mops/s) | glibc fastbin — **malloc wins this one** |
+| hive emit, growing to 5 M live | 9.5 ns (105 Mops/s) | 19 532 blocks, no recycling |
+| iterate a full hive | **2.05 ns/elem** | contiguous arrays + skipfield holes |
+| `wb_hive_drop`, random order, 1172 blocks | **70.8 ns** | was **1810 ns** before the sorted block index |
+| `wb_hive_drop_at` with a handle | 7.1 ns | no lookup at all |
+
+Read the second row honestly: **for a pure same-size alloc/free cycle, malloc is faster** — glibc's fastbin is a
+one-slot LIFO too. The hive is not sold on that microbenchmark. It is sold on never moving your objects, on iterating
+at 2 ns/element, and on erase that does not fragment. Where a workload drops in LIFO order the two are within noise;
+where it iterates, the hive is far ahead; where it needs stable pointers, `malloc` is the only alternative and it costs
+locality plus an allocator call per object.
+
+The random-drop row is the one that changed this week: `drop()` used to walk the block list to find the block that owns
+a bare pointer — 1810 ns/op at 1172 blocks, i.e. **257× slower than `drop_at`**. Blocks are now kept in an index sorted
+by address and the lookup is a binary search, so the unlucky drop costs ~11 compares instead of 1172. If you know the
+slot, `drop_at` is still 10× faster than that — the `wb_hive_slot {block, slot}` handle exists exactly for hot loops.
+
+## Documentation
+
+- **[`docs/USAGE.md`](docs/USAGE.md)** — the manual. The contract in full, the three mistakes everyone makes, recipes
+  (entity stores, pools with erase-during-iteration, elements that own memory, per-frame scratch, tagged lifetimes,
+  budgets), when *not* to use it, and migrations from `malloc`-per-object, FIFO rings, and `vector` + swap-erase.
+- **[`templates/starter/`](templates/starter/)** — copy-me project, also built by `make starter` so the docs cannot
+  drift from something that compiles. Shows stable addresses across 400 churn cycles, `drop_at` sweeps, and
+  `clear_with` teardown.
+
+## The three things people get wrong
+
+1. **`emit` does not zero.** A recycled slot holds the previous tenant's bytes — stale pointers included. Write every
+   field.
+2. **`clear` is not a destructor.** It frees the block array and nothing else. If elements own memory, use
+   `wb_hive_clear_with(h, dtor)`, which visits every *live* element exactly once.
+3. **Iteration is slot order, not creation order.** Store a sequence number if order matters.
 
 ## Build and test
 
 ```sh
 make          # build build/libwubuhive.a
 make test     # run every gate
+make bench    # the measurements above
+make starter  # build the template, so the docs cannot drift from what compiles
 ```
 
-`make test` runs eight gates: `test-hive`, `test-tagheap`, `test-budget`,
-`test-frame`, `test-atomic`, `test-tls`, `test-pool`, `test-threadheap`.
+`make test` runs eight gates: `test-hive`, `test-tagheap`, `test-budget`, `test-frame`, `test-atomic`, `test-tls`,
+`test-pool`, `test-threadheap` — **5254 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
+boundaries, double-drop, unknown-pointer drop, freelist exhaustion and recycling, address stability across churn,
+destructor counts under `clear_with`, scrambled drop order, NULL callbacks, and `wb_hive_validate` catching a corrupted
+live count, an unsorted block index, and a short index (`-1`…`-5`).
 
-On Windows the threaded gates link winpthreads statically (`PTHREAD := -static`
-in the Makefile). The static `libpthread.a` still imports `libwinpthread-1.dll`
-through emutls, so only `-static` removes the dependency — and this machine's
-Code Integrity policy blocks that DLL outright.
+`wb_hive_validate` is the gate to call from your own tests: it checks every invariant and returns the first violation
+as a negative code.
+
+On Windows the threaded gates link winpthreads statically (`PTHREAD := -static` in the Makefile). The static
+`libpthread.a` still imports `libwinpthread-1.dll` through emutls, so only `-static` removes the dependency — and this
+machine's Code Integrity policy blocks that DLL outright.
 
 ## Portability
 
 **Thread-local storage.** `wb_tls` is the one place that knows the answer:
 
-- Windows: Win32 TLS (`TlsAlloc`/`TlsGetValue`/`TlsSetValue`).
-  `_Thread_local` under a static link routes through emutls, which imports
-  `libwinpthread-1.dll`.
+- Windows: Win32 TLS (`TlsAlloc`/`TlsGetValue`/`TlsSetValue`). `_Thread_local` under a static link routes through
+  emutls, which imports `libwinpthread-1.dll`.
 - POSIX: `pthread_key_create`/`pthread_getspecific`/`pthread_setspecific`.
 
-Both expose the same three calls, plus `wb_tls_slot()`: a process-wide
-lazily-created singleton slot, which is what `wb_tagheap_thread()` uses for its
-per-thread heaps.
+Both expose the same three calls, plus `wb_tls_slot()`: a process-wide lazily-created singleton slot, which is what
+`wb_tagheap_thread()` uses for its per-thread heaps.
 
-**Threads.** Only `wb_pool` and the two threaded gates need pthread. Everything
-else is single-threaded and lock-free by construction.
+**Threads.** Only `wb_pool` and the two threaded gates need pthread. Everything else is single-threaded and lock-free
+by construction.
 
 ## Reuse
 
-The headers are in `include/`, the sources in `src/`. Copy both into a project,
-add `-Iinclude`, and compile the `.c` files you use — `wb_hive.c` is the only
-mandatory one. `build/libwubuhive.a` is there if you would rather link a archive.
+Copy `include/` and `src/` into a project, add `-Iinclude`, and compile the `.c` files you use — `wb_hive.c` is the
+only mandatory one. `build/libwubuhive.a` is there if you would rather link an archive. `templates/starter/` is a
+working example of exactly that (`make HIVE=/path/to/WuBuHIVE` if you move it outside the repo).
 
-Nothing here includes a project header, and nothing here allocates behind your
-back beyond the blocks the hive itself manages.
+Nothing here includes a project header, and nothing here allocates behind your back beyond the blocks the hive itself
+manages.
 
 ## Layout
 
@@ -96,28 +176,17 @@ include/   wb_hive.h  wb_tagheap.h  wb_budget.h  wb_frame.h
 src/       wb_hive.c  wb_tagheap.c  wb_budget.c  wb_frame.c
            wb_tls.c  wb_pool.c
 tests/     one gate per module, plus the threaded pair
+tools/     bench.c — the measurements above
+docs/      USAGE.md — the manual
+templates/ starter/ — copy-me project
 ```
+
+## Where it came from
+
+Slermed from the wubuwizard/slermes HIVE (`wubu_hive.c`) and re-cut as the reusable substrate it always was. In
+wubuwizard, WuBuOS and slermes the hive replaces FIFO rings and `malloc`/`free` chains for exactly the reasons above:
+mutable state with stable addresses, at high churn.
 
 ## License
 
-WaefreBeorn Umbrella License v3.0 — see `LICENSE`.
-
-## Start here
-
-- **`docs/USAGE.md`** is the manual: the contract in full, the recipes this is used for (entity stores, pools with
-  erase-during-iteration, owned elements, per-frame scratch, tagged lifetimes, budgets), when *not* to use it, and how
-  to migrate from `malloc`-per-object, a FIFO ring, or `vector` + swap-erase.
-- **`templates/starter/`** is a copy-me project: `cp -r templates/starter ~/myproject && cd ~/myproject && make && ./starter`.
-  It demonstrates stable addresses across churn, erase-during-sweep with `drop_at`, and `clear_with` for owned memory.
-
-## The three things people get wrong
-
-1. **`emit` does not zero.** A recycled slot holds the previous tenant's bytes. Write every field.
-2. **`clear` is not a destructor.** Elements that own memory need `wb_hive_clear_with(h, dtor)`.
-3. **Iteration is slot order, not creation order.** Store a sequence number if order matters.
-
-## Testing
-
-`make test` runs every module's adversarial suite (5223 checks): holes at block boundaries, double-drop, freelist
-exhaustion and recycling, address stability across churn, destructor counts under `clear_with`, NULL callbacks, and
-`wb_hive_validate` catching a deliberately corrupted live count.
+WaefreBeorn Umbrella License v3.0 — see [LICENSE](LICENSE).

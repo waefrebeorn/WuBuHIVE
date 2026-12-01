@@ -53,6 +53,14 @@ typedef struct {
     wb_hive_block *hint;          /* the block of the most recent emit: drops
                                      usually reverse the emits, so this makes the
                                      common drop O(1) instead of a block scan */
+    wb_hive_block **bidx;         /* blocks sorted by elems address. The hint
+                                     covers drops that reverse emits; every other
+                                     drop would walk the whole block list, which
+                                     measured 1810 ns/op at 1172 blocks against
+                                     6 ns for drop_at. Binary search makes the
+                                     unlucky drop O(log blocks) -- ~11 compares
+                                     at a thousand blocks, one cache line each. */
+    size_t         n_bidx, cap_bidx;
 } wb_hive;
 
 /* elem_size must be > 0; block_cap is the fixed slots-per-block. */
@@ -95,6 +103,8 @@ int    wb_hive_empty(const wb_hive *h);
  *   -3 a freelist entry is out of range or points at a live slot
  *   -4 a block's live slots are not contiguous at [0, live) while the
  *      freelist is empty (the append path's precondition)
+ *   -5 the block index is not sorted, or has a different block count than the
+ *      list (drop's binary search would then miss a live block)
  */
 int wb_hive_validate(const wb_hive *h);
 

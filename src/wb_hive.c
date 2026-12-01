@@ -21,6 +21,28 @@ static wb_hive_block *wb_hive_block_new(wb_hive *h) {
     return b;
 }
 
+/* Keep blocks sorted by elems address so a bare-pointer drop can binary search
+ * instead of walking the list. New blocks are appended in allocation order,
+ * which is usually already sorted, so the insert is a memmove of 0 elements in
+ * the common case. */
+static int wb_hive_bidx_add(wb_hive *h, wb_hive_block *b) {
+    if (h->n_bidx == h->cap_bidx) {
+        size_t nc = h->cap_bidx ? h->cap_bidx * 2 : 8;
+        wb_hive_block **nv = (wb_hive_block **)realloc(h->bidx, nc * sizeof(*nv));
+        if (!nv) return -1;
+        h->bidx = nv; h->cap_bidx = nc;
+    }
+    size_t lo = 0, hi = h->n_bidx;
+    while (lo < hi) {                       /* first position with elems > b->elems */
+        size_t mid = lo + (hi - lo) / 2;
+        if ((uintptr_t)h->bidx[mid]->elems <= (uintptr_t)b->elems) lo = mid + 1; else hi = mid;
+    }
+    memmove(&h->bidx[lo + 1], &h->bidx[lo], (h->n_bidx - lo) * sizeof(*h->bidx));
+    h->bidx[lo] = b;
+    h->n_bidx++;
+    return 0;
+}
+
 static void wb_hive_block_free(wb_hive_block *b) {
     if (!b) return;
     free(b->elems); free(b->skip); free(b);
@@ -60,6 +82,7 @@ void wb_hive_clear(wb_hive *h) {
     wb_hive_block *b = h->head;
     while (b) { wb_hive_block *nx = b->next; wb_hive_block_free(b); b = nx; }
     free(h->free_entries);
+    free(h->bidx);
     /* preserve the configuration (element size + block capacity): clear is a
      * content reset, not a de-initialisation. */
     size_t es = h->elem_size, bc = h->block_cap;
@@ -103,6 +126,17 @@ void *wb_hive_emit(wb_hive *h) {
     if (h->tail) h->tail->next = b; else h->head = b;
     h->tail = b;
     h->n_blocks++;
+    if (wb_hive_bidx_add(h, b) != 0) {
+        /* without an index entry this block's slots could never be found by a
+         * pointer drop, so refuse the block rather than hand out a slot that
+         * cannot be released. */
+        h->tail = NULL;
+        for (wb_hive_block *w = h->head; w && w != b; w = w->next) h->tail = w;
+        if (h->tail) h->tail->next = NULL; else h->head = NULL;
+        h->n_blocks--;
+        wb_hive_block_free(b);
+        return NULL;
+    }
     h->total_live++;
     h->allocs++;
     h->hint = b;
@@ -129,10 +163,23 @@ void wb_hive_drop(wb_hive *h, void *elem) {
         wb_hive_drop_at(h, hint, (size_t)(p - hint->elems) / h->elem_size);
         return;
     }
-    for (wb_hive_block *b = h->head; b; b = b->next) {
+    /* binary search the sorted block index: the greatest block whose elems
+     * start at or below p is the only candidate */
+    size_t lo = 0, hi = h->n_bidx;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if ((uintptr_t)h->bidx[mid]->elems <= (uintptr_t)p) lo = mid + 1; else hi = mid;
+    }
+    if (lo > 0) {
+        wb_hive_block *b = h->bidx[lo - 1];
+        if (p < b->elems + b->cap * h->elem_size) {
+            wb_hive_drop_at(h, b, (size_t)(p - b->elems) / h->elem_size);
+            return;
+        }
+    }
+    for (wb_hive_block *b = h->head; b; b = b->next) {   /* defensive: never expected */
         if (p < b->elems || p >= b->elems + b->cap * h->elem_size) continue;
-        size_t s = (size_t)(p - b->elems) / h->elem_size;
-        wb_hive_drop_at(h, b, s);
+        wb_hive_drop_at(h, b, (size_t)(p - b->elems) / h->elem_size);
         return;
     }
 }
@@ -179,5 +226,10 @@ int wb_hive_validate(const wb_hive *h) {
                 if (b->skip[s] != 0) return -4;
         }
     }
-    return 0;
+        /* the sorted index is what drop() searches; if it is short or out of order
+     * a live block becomes unreachable and its slots leak */
+    if (h->n_bidx != h->n_blocks) return -5;
+    for (size_t z = 1; z < h->n_bidx; ++z)
+        if ((uintptr_t)h->bidx[z - 1]->elems > (uintptr_t)h->bidx[z]->elems) return -5;
+return 0;
 }

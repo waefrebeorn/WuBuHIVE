@@ -106,3 +106,9 @@ starter: templates/starter/main.c src/wb_hive.c src/wb_frame.c
 	$(CC) $(CFLAGS) -Iinclude -o build/starter templates/starter/main.c src/wb_hive.c src/wb_frame.c
 
 .PHONY: starter
+
+# Numbers for the README. A benchmark nobody runs is a claim; this one is a target.
+bench: tools/bench.c src/wb_hive.c
+	$(CC) $(CFLAGS) -Iinclude -o build/bench tools/bench.c src/wb_hive.c
+
+.PHONY: bench

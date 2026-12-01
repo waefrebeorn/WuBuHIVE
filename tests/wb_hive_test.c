@@ -177,6 +177,32 @@ int main(void) {
     for (size_t s = 0; s < h.head->cap; s++) if (h.head->skip[s] == 0) { h.head->live++; }
     CHECK(wb_hive_validate(&h) == 0, "restoring the count restores validity");
 
+    /* the block index is what makes a non-LIFO drop fast; validate must catch it
+     * being wrong, or drop() would silently miss a live block */
+    {
+        wb_hive ix; CHECK(wb_hive_init(&ix, sizeof(payload), 2) == 0, "index hive init");
+        for (int i = 0; i < 6; i++) CHECK(wb_hive_emit(&ix) != NULL, "index emit");   /* 3 blocks */
+        CHECK(wb_hive_validate(&ix) == 0, "a well-formed block index validates");
+        CHECK(ix.n_bidx == ix.n_blocks, "index tracks every block");
+        wb_hive_block *tmp = ix.bidx[0]; ix.bidx[0] = ix.bidx[1]; ix.bidx[1] = tmp;   /* break the order */
+        CHECK(wb_hive_validate(&ix) == -5, "an unsorted block index is reported");
+        tmp = ix.bidx[0]; ix.bidx[0] = ix.bidx[1]; ix.bidx[1] = tmp;                 /* restore */
+        CHECK(wb_hive_validate(&ix) == 0, "restoring the order restores validity");
+        ix.n_bidx--;                                                                 /* a short index */
+        CHECK(wb_hive_validate(&ix) == -5, "a short block index is reported");
+        ix.n_bidx++;
+        /* random-order drops: the case that was 1810 ns/op before the index */
+        void *v[6]; size_t n = 0;
+        for (wb_hive_block *b = ix.head; b; b = b->next)
+            for (size_t s2 = 0; s2 < b->cap; s2++)
+                if (!b->skip[s2]) v[n++] = b->elems + s2 * ix.elem_size;
+        CHECK(n == 6, "collected every live element");
+        for (int i = 0; i < 6; i++) wb_hive_drop(&ix, v[(i * 5) % 6]);   /* scrambled order */
+        CHECK(wb_hive_live(&ix) == 0, "every scrambled drop landed");
+        CHECK(wb_hive_validate(&ix) == 0, "hive is consistent after scrambled drops");
+        wb_hive_clear(&ix);
+    }
+
     wb_hive_clear(&h);
     CHECK(wb_hive_empty(&h), "final clear");
 
