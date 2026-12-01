@@ -83,15 +83,27 @@ static void wb_hive_block_free(wb_hive_block *b) {
     free(b->elems); free(b->skip); free(b->gen); free(b);
 }
 
+/* Reserve room for one more freelist entry, or report failure WITHOUT changing anything.
+ *
+ * This used to happen inside free_push, after the slot had already been marked erased -- so an allocation
+ * failure left an erased slot that the freelist did not know about. The append path trusts that every free
+ * slot is either in the freelist or above `live`; a hole below `live` breaks that, and the next emit hands
+ * out a slot that is still live. The pool's job queue runs entirely on this: two jobs in one record made
+ * jobs vanish from the linked list, `pending` never reached zero, and wb_pool_wait slept forever.
+ *
+ * Callers must reserve before they mutate a slot, and refuse the drop if the reservation fails. */
+static int wb_hive_free_reserve(wb_hive *h) {
+    if (h->n_free < h->free_cap) return 0;
+    size_t nc = h->free_cap ? h->free_cap * 2 : 16;
+    wb_hive_slot *nf = (wb_hive_slot *)realloc(h->free_entries, nc * sizeof(*nf));
+    if (!nf) return -1;
+    h->free_entries = nf;
+    h->free_cap = nc;
+    return 0;
+}
+
 static void wb_hive_free_push(wb_hive *h, wb_hive_block *b, size_t s) {
-    if (h->n_free == h->free_cap) {
-        size_t nc = h->free_cap ? h->free_cap * 2 : 16;
-        wb_hive_slot *nf = (wb_hive_slot *)realloc(h->free_entries, nc * sizeof(*nf));
-        if (!nf) return;                 /* freelist full: the slot leaks (no reuse) */
-        h->free_entries = nf;
-        h->free_cap = nc;
-    }
-    h->free_entries[h->n_free].block = b;
+    h->free_entries[h->n_free].block = b;   /* capacity is guaranteed by free_reserve */
     h->free_entries[h->n_free].slot = s;
     h->n_free++;
 }
@@ -247,6 +259,11 @@ void *wb_hive_emit(wb_hive *h) {
 
 void wb_hive_drop_at(wb_hive *h, wb_hive_block *b, size_t slot) {
     if (!h || !b || slot >= b->cap || b->skip[slot] != 0) return;
+    /* Refuse the drop if the slot could not be recorded for reuse: dropping it would leave a hole the
+     * append path cannot see, which corrupts the block by handing the slot out twice. The element simply
+     * stays live (and is released by clear/clear_with), which is the only failure that keeps every
+     * invariant intact. */
+    if (wb_hive_free_reserve(h) != 0) return;
     b->skip[slot] = 1;
     if (b->gen) b->gen[slot]++;          /* stale handles to this slot now fail */
     b->elems[slot * h->elem_size] = 0;   /* clear the first byte; contents are dead */

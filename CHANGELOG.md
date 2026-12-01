@@ -1,3 +1,22 @@
+## 2026-12-01 (a 5% deadlock in the pool, root-caused to the hive's drop path)
+
+- **Symptom**: the new pool OOM gate hung ~5% of runs on Windows, and the clang CI leg sat in `tools/gates.sh` for 25+
+  minutes.
+- **Evidence**: a watchdog in `wb_pool_wait` printed `pending=3 head=NULL tail=NULL` — jobs popped, never completed,
+  and no longer in the queue. Instrumenting the worker stages ruled out the pool: every lost job had been handed the
+  same arena slot as another live one.
+- **Root cause** in `wb_hive_drop_at`: it marked the slot erased, decremented `live`, and *then* called `free_push`,
+  which could fail because growing the freelist needs memory. A failed push left a hole below `live`, and the append
+  path (`slot = block->live`) then wrote into a slot that was still live. Two jobs in one record → the pool's linked
+  queue lost entries → `pending` never reached zero → `wb_pool_wait` slept forever. The old code called this "the slot
+  leaks (no reuse)"; it was an invariant break wearing a leak's clothes.
+- **Fix**: `wb_hive_free_reserve()` grows the freelist *before* anything is mutated; `drop_at` **refuses the drop** when
+  the reservation fails, leaving the element live (released by `clear`/`clear_with`). The append invariant holds, so no
+  slot is ever handed out twice. Documented in `wb_hive.h`.
+- **Proof**: 200 consecutive pool-gate runs, 0 hangs (was ~5%); deterministic regression in `test-hive-oom` fails on
+  the old ordering ("so the drop is refused: the element stays live") and passes on the fix.
+- `test-hive-oom` is 423 checks; suite total **23289** (fourteen gates).
+
 ## 2026-12-01 (pool: threads plus out-of-memory, the combination that leaks or hangs)
 
 - **New gate `test-pool-oom` (123 checks)**. The pool owns threads, so its failure paths can leak *or* hang. One

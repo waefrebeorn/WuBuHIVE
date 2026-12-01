@@ -56,13 +56,21 @@ int main(void)
             if (!p) break;                       /* refused: fine, the hive must still be consistent */
             live_set[live++] = p;
         }
-        /* drop every second element, compacting the live set as we go: the freelist grows, and its own
-         * growth is one of the allocations that can fail */
+        /* Drop every second element, compacting the live set as we go. The freelist grows as we drop, and its
+         * own growth is one of the allocations that can fail -- in which case the drop is REFUSED (the element
+         * stays live until clear) rather than leaving a hole the append path cannot see. The model follows
+         * live() instead of assuming the drop succeeded, or the gate would report the library's correct
+         * refusal as a mismatch. */
         {
             long w = 0;
             for (long i = 0; i < live; i++) {
-                if (i % 2 == 0) wb_hive_drop(&h, live_set[i]);
-                else live_set[w++] = live_set[i];
+                if (i % 2 == 0) {
+                    size_t before = wb_hive_live(&h);
+                    wb_hive_drop(&h, live_set[i]);
+                    if (wb_hive_live(&h) == before) live_set[w++] = live_set[i];   /* refused: still live */
+                } else {
+                    live_set[w++] = live_set[i];
+                }
             }
             live = w;
         }
@@ -125,9 +133,14 @@ int main(void)
 
         /* now fail the allocator, drop the rest, and check nothing breaks */
         g_fail_at = g_alloc_calls + 1;
-        for (int i = 20; i < 40; i++) wb_hive_drop(&h, p[i]);
+        long refused = 0;
+        for (int i = 20; i < 40; i++) {
+            size_t before = wb_hive_live(&h);
+            wb_hive_drop(&h, p[i]);
+            if (wb_hive_live(&h) == before) refused++;   /* refused: stays live until clear */
+        }
         CHECK(wb_hive_validate(&h) == 0, "drops under allocation failure leave the hive valid");
-        CHECK(wb_hive_live(&h) == 0, "and everything dropped is accounted for");
+        CHECK(wb_hive_live(&h) == (size_t)refused, "exactly the refused drops remain live -- no slot is lost silently");
         CHECK(g_failures == 1, "exactly one allocation was made to fail in this phase");
 
         /* the hive must still accept new elements afterwards */
@@ -135,6 +148,37 @@ int main(void)
         void *again = wb_hive_emit(&h);
         CHECK(again != NULL, "the hive still allocates after surviving an allocation failure");
         CHECK(wb_hive_validate(&h) == 0, "and validates with that element live");
+        wb_hive_clear(&h);
+    }
+
+    /* Deterministic regression for the pool deadlock: a drop whose freelist growth fails must be REFUSED.
+     * It used to erase the slot anyway, leaving a hole below `live`; the next emit then returned a slot that
+     * was still live (aliasing two live elements), which made jobs vanish from the pool's linked queue and
+     * left wb_pool_wait asleep forever. */
+    {
+        wb_hive h;
+        memset(&h, 0, sizeof h);
+        g_alloc_calls = 0; g_failures = 0; g_fail_at = 0; g_outstanding = 0;
+        wb_hive_init_handles(&h, 16, 4, 0);          /* freelist capacity starts at 16 */
+        void *p[17];
+        int n = 0;
+        for (int i = 0; i < 17; i++) { p[i] = wb_hive_emit(&h); if (!p[i]) break; n++; }
+        CHECK(n == 17, "17 elements fit");
+        for (int i = 0; i < 16; i++) wb_hive_drop(&h, p[i]);   /* exactly fills the freelist, no growth */
+        CHECK(wb_hive_validate(&h) == 0, "the hive validates with the freelist full");
+
+        g_fail_at = g_alloc_calls + 1;                 /* the next allocation is the freelist's growth */
+        size_t before = wb_hive_live(&h);
+        wb_hive_drop(&h, p[16]);
+        CHECK(g_failures == 1, "the drop needed a freelist growth, and it was made to fail");
+        CHECK(wb_hive_live(&h) == before, "so the drop is refused: the element stays live");
+        CHECK(wb_hive_validate(&h) == 0, "and the block keeps its append invariant");
+
+        g_fail_at = 0;
+        void *again = wb_hive_emit(&h);
+        CHECK(again != NULL, "the hive still allocates after a refused drop");
+        CHECK(again != p[16], "and the new element is NOT the live one whose drop was refused");
+        CHECK(wb_hive_validate(&h) == 0, "the hive validates with both elements live");
         wb_hive_clear(&h);
     }
 

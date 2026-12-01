@@ -13,11 +13,11 @@ e->target = wb_hive_emit(&entities);   /* point at it forever; nothing ever move
 wb_hive_drop(&entities, e);            /* O(1): one skip byte + one freelist entry */
 ```
 
-C11, no dependencies, no global state. `make` builds it; `make test` runs **23281 adversarial checks**.
+C11, no dependencies, no global state. `make` builds it; `make test` runs **23289 adversarial checks**.
 
 ```sh
 git clone https://github.com/waefrebeorn/WuBuHIVE && cd WuBuHIVE
-make && make test                                    # 23281 checks, 0 failed
+make && make test                                    # 23289 checks, 0 failed
 make bench                                           # the numbers quoted below
 cp -r templates/starter ~/myproject && cd ~/myproject && make && ./starter
 ```
@@ -190,7 +190,7 @@ sh tools/gates.sh   # run the gates and assert the check count below is still tr
 thing on Linux with both gcc and clang.
 
 `make test` runs eleven gates: `test-hive`, `test-tagheap`, `test-budget`, `test-frame`, `test-atomic`, `test-tls`,
-`test-pool`, `test-threadheap` — **23281 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
+`test-pool`, `test-threadheap` — **23289 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
 boundaries, double-drop, unknown-pointer drop, freelist exhaustion and recycling, address stability across churn,
 destructor counts under `clear_with`, scrambled drop order, NULL callbacks, and `wb_hive_validate` catching a corrupted
 live count, an unsorted block index, and a short index (`-1`…`-6`).
@@ -267,6 +267,16 @@ It also earned its keep immediately: LeakSanitizer flagged 12 leaked blocks (608
 gate reproduces the same leak deterministically at `k=2`. The cause was two failure guards in `wb_hive_block_new`
 instead of one — the `elems`/`skip` guard freed those two arrays but not the `gen` array that had already been
 allocated successfully. One failure path that frees all three fixed it.
+
+**This gate found a deadlock on its first day.** It hung about 5% of runs on Windows and stalled the clang CI leg for
+25 minutes. A watchdog inside `wb_pool_wait` showed `pending = 3, head = NULL, tail = NULL`: jobs had been popped and
+never completed. The cause was not in the pool — `wb_hive_drop_at` erased the slot and *then* tried to record it in the
+freelist, so an allocation failure left a hole below `live`, and the next `emit` handed out a slot that was still live.
+Two jobs then shared one record, the linked queue lost entries, and `pending` never reached zero. `drop_at` now
+**reserves freelist capacity before mutating anything and refuses the drop if it cannot** (the element stays live until
+`clear`), which is the only failure that keeps the append invariant intact. A deterministic regression for it lives in
+`test-hive-oom`: fail the freelist growth, attempt a drop, then emit and require the new element not to be the live one
+whose drop was refused.
 
 `test-pool-oom` is the same treatment for the one component that owns threads, where an out-of-memory path can leak
 *or* hang: at every `k`, a pool that fails to start must leak nothing and leave no thread behind, every submit that

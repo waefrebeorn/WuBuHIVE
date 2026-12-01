@@ -114,7 +114,12 @@ void wb_hive_clear(wb_hive *h);
 /* Acquire a live element slot (contents undefined), or NULL when out of memory.
  * The address is stable until the matching drop. */
 void *wb_hive_emit(wb_hive *h);
-/* Release an element obtained from emit (by pointer). */
+/* Release an element obtained from emit (by pointer).
+ *
+ * Under allocation failure the drop may be REFUSED: recording the slot for reuse needs freelist capacity, and
+ * dropping it without that record would leave a hole that the append path cannot see (which used to hand the
+ * same slot out twice -- it deadlocked the pool's job queue). A refused drop leaves the element live; it is
+ * released by clear()/clear_with(). */
 void  wb_hive_drop(wb_hive *h, void *elem);
 /* O(1) release when the caller already knows the slot. */
 void  wb_hive_drop_at(wb_hive *h, wb_hive_block *blk, size_t slot);
