@@ -1,3 +1,13 @@
+## 2026-12-01 (pool: threads plus out-of-memory, the combination that leaks or hangs)
+
+- **New gate `test-pool-oom` (123 checks)**. The pool owns threads, so its failure paths can leak *or* hang. One
+  chosen allocation fails (swept over 120 ordinals) and the requirements are: a failed start leaks nothing and leaves
+  no thread running; every submit that returned 0 has executed by the time `wb_pool_wait` or `wb_pool_free` returns;
+  `wb_pool_free` returns outstanding allocations to zero.
+- Jobs count into an atomic from their own slot, so the harness never races with itself.
+- **Proven by injection**: dropping `free(p)` from the failed-start path turns the gate red.
+- Sanitizer coverage 17 binaries; suite total **23281 checks** (fourteen gates).
+
 ## 2026-12-01 (the OOM gate found a real leak on its first CI run)
 
 - **Leak, fixed**: `wb_hive_block_new` had two failure guards. When `elems` or `skip` failed to allocate, the guard

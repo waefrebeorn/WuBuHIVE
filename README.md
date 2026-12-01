@@ -13,11 +13,11 @@ e->target = wb_hive_emit(&entities);   /* point at it forever; nothing ever move
 wb_hive_drop(&entities, e);            /* O(1): one skip byte + one freelist entry */
 ```
 
-C11, no dependencies, no global state. `make` builds it; `make test` runs **23158 adversarial checks**.
+C11, no dependencies, no global state. `make` builds it; `make test` runs **23281 adversarial checks**.
 
 ```sh
 git clone https://github.com/waefrebeorn/WuBuHIVE && cd WuBuHIVE
-make && make test                                    # 23158 checks, 0 failed
+make && make test                                    # 23281 checks, 0 failed
 make bench                                           # the numbers quoted below
 cp -r templates/starter ~/myproject && cd ~/myproject && make && ./starter
 ```
@@ -190,7 +190,7 @@ sh tools/gates.sh   # run the gates and assert the check count below is still tr
 thing on Linux with both gcc and clang.
 
 `make test` runs eleven gates: `test-hive`, `test-tagheap`, `test-budget`, `test-frame`, `test-atomic`, `test-tls`,
-`test-pool`, `test-threadheap` — **23158 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
+`test-pool`, `test-threadheap` — **23281 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
 boundaries, double-drop, unknown-pointer drop, freelist exhaustion and recycling, address stability across churn,
 destructor counts under `clear_with`, scrambled drop order, NULL callbacks, and `wb_hive_validate` catching a corrupted
 live count, an unsorted block index, and a short index (`-1`…`-6`).
@@ -267,6 +267,11 @@ It also earned its keep immediately: LeakSanitizer flagged 12 leaked blocks (608
 gate reproduces the same leak deterministically at `k=2`. The cause was two failure guards in `wb_hive_block_new`
 instead of one — the `elems`/`skip` guard freed those two arrays but not the `gen` array that had already been
 allocated successfully. One failure path that frees all three fixed it.
+
+`test-pool-oom` is the same treatment for the one component that owns threads, where an out-of-memory path can leak
+*or* hang: at every `k`, a pool that fails to start must leak nothing and leave no thread behind, every submit that
+returned 0 must have run by the time `wb_pool_wait`/`wb_pool_free` returns, and `wb_pool_free` must return outstanding
+allocations to zero. Proven by injection: dropping `free(p)` from the failed-start path turns the gate red.
 
 `test-hive-model` also pins the lifetime edges that an op stream will not produce on its own: a second
 `handle_drop` on the same handle is **stale** (-1), not a double free; the slot that comes back after a drop carries a
