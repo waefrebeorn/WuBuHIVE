@@ -100,3 +100,9 @@ test-threadheap: build/test_threadheap.exe
 
 clean:
 	rm -rf build
+
+# The starter template is part of what ships: if it does not build, the docs are lying.
+starter: templates/starter/main.c src/wb_hive.c src/wb_frame.c
+	$(CC) $(CFLAGS) -Iinclude -o build/starter templates/starter/main.c src/wb_hive.c src/wb_frame.c
+
+.PHONY: starter

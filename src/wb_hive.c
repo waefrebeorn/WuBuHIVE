@@ -68,6 +68,16 @@ void wb_hive_clear(wb_hive *h) {
     h->block_cap = bc;
 }
 
+void wb_hive_clear_with(wb_hive *h, void (*dtor)(void *elem)) {
+    if (!h) return;
+    if (dtor) {
+        for (wb_hive_block *b = h->head; b; b = b->next)
+            for (size_t s = 0; s < b->cap; ++s)
+                if (!b->skip[s]) dtor(b->elems + s * h->elem_size);
+    }
+    wb_hive_clear(h);
+}
+
 void *wb_hive_emit(wb_hive *h) {
     if (!h) return NULL;
     wb_hive_block *b;

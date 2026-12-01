@@ -101,3 +101,23 @@ tests/     one gate per module, plus the threaded pair
 ## License
 
 WaefreBeorn Umbrella License v3.0 — see `LICENSE`.
+
+## Start here
+
+- **`docs/USAGE.md`** is the manual: the contract in full, the recipes this is used for (entity stores, pools with
+  erase-during-iteration, owned elements, per-frame scratch, tagged lifetimes, budgets), when *not* to use it, and how
+  to migrate from `malloc`-per-object, a FIFO ring, or `vector` + swap-erase.
+- **`templates/starter/`** is a copy-me project: `cp -r templates/starter ~/myproject && cd ~/myproject && make && ./starter`.
+  It demonstrates stable addresses across churn, erase-during-sweep with `drop_at`, and `clear_with` for owned memory.
+
+## The three things people get wrong
+
+1. **`emit` does not zero.** A recycled slot holds the previous tenant's bytes. Write every field.
+2. **`clear` is not a destructor.** Elements that own memory need `wb_hive_clear_with(h, dtor)`.
+3. **Iteration is slot order, not creation order.** Store a sequence number if order matters.
+
+## Testing
+
+`make test` runs every module's adversarial suite (5223 checks): holes at block boundaries, double-drop, freelist
+exhaustion and recycling, address stability across churn, destructor counts under `clear_with`, NULL callbacks, and
+`wb_hive_validate` catching a deliberately corrupted live count.

@@ -67,6 +67,21 @@ void  wb_hive_drop(wb_hive *h, void *elem);
 /* O(1) release when the caller already knows the slot. */
 void  wb_hive_drop_at(wb_hive *h, wb_hive_block *blk, size_t slot);
 
+/* Clear the hive, first handing every LIVE element to dtor (may be NULL).
+ *
+ * This is the one-liner for "the elements own memory of their own" -- a hive of
+ * structs holding char* / child hives / file handles. Calling wb_hive_clear()
+ * directly on such a hive leaks every nested allocation, because clear() only
+ * frees the block array.
+ *
+ * Written to iterate the blocks directly rather than going through foreach():
+ * foreach takes an int-returning callback and stops on a nonzero return, so
+ * casting a void(*)(void*) destructor to it is undefined behaviour AND silently
+ * skips the remaining elements whenever the destructor happens to return
+ * nonzero. A destructor must be called exactly once per live element, in any
+ * order, with its return value ignored. */
+void wb_hive_clear_with(wb_hive *h, void (*dtor)(void *elem));
+
 /* Visit every live element; return nonzero from fn to stop early. */
 size_t wb_hive_foreach(wb_hive *h, int (*fn)(void *elem, void *user), void *user);
 

@@ -8,12 +8,22 @@
 #include "wb_hive.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int g_pass = 0, g_fail = 0;
 #define CHECK(cond, msg) do { if (cond) g_pass++; else { g_fail++; printf("FAIL: %s (line %d)\n", msg, __LINE__); } } while (0)
 
 typedef struct { int id; float v[3]; } payload;
+typedef struct { int id; char *owned; } owner;
+
+static int g_dtors = 0, g_freed_ok = 1;
+static void owner_dtor(void *e) {
+    owner *o = (owner *)e;
+    g_dtors++;
+    if (!o->owned) { g_freed_ok = 0; return; }   /* a double-destruct shows here */
+    free(o->owned); o->owned = NULL;
+}
 
 static int count_live(void *elem, void *user) {
     (void)elem;
@@ -169,6 +179,35 @@ int main(void) {
 
     wb_hive_clear(&h);
     CHECK(wb_hive_empty(&h), "final clear");
+
+    /* --- clear_with: a hive whose elements own heap memory -------------------
+     * The reason this function exists: wb_hive_clear() frees the block array and
+     * nothing else, so a hive of structs holding a char* leaks every string.
+     * The adversarial cases are holes (dropped slots must NOT be destructed) and
+     * elements spread over several blocks (every block must be visited). */
+    {
+        wb_hive ow; CHECK(wb_hive_init(&ow, sizeof(owner), 3) == 0, "owner hive init");
+        owner *v[9];
+        for (int i = 0; i < 9; i++) {                     /* 3 blocks of 3 */
+            v[i] = (owner *)wb_hive_emit(&ow);
+            CHECK(v[i] != NULL, "owner emit");
+            v[i]->id = i; v[i]->owned = (char *)malloc(32);
+        }
+        wb_hive_drop(&ow, v[1]);                          /* hole in block 0 */
+        wb_hive_drop(&ow, v[4]);                          /* hole in block 1 */
+        wb_hive_drop(&ow, v[8]);                          /* hole in block 2 */
+        g_dtors = 0;
+        wb_hive_clear_with(&ow, owner_dtor);
+        CHECK(g_dtors == 6, "clear_with destructs every LIVE element exactly once (9 emitted - 3 dropped)");
+        CHECK(g_freed_ok == 1, "no element was destructed twice");
+        CHECK(wb_hive_empty(&ow), "clear_with still leaves the hive empty");
+        CHECK(ow.elem_size == sizeof(owner) && ow.block_cap == 3, "clear_with preserves configuration");
+
+        owner *again = (owner *)wb_hive_emit(&ow);        /* reusable after clear_with */
+        CHECK(again != NULL, "hive is usable after clear_with");
+        wb_hive_clear_with(&ow, NULL);                     /* NULL dtor == plain clear */
+        CHECK(wb_hive_empty(&ow), "clear_with(NULL) clears");
+    }
 
     printf("%d checks, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

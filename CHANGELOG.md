@@ -1,3 +1,17 @@
+## 2026-12-01
+
+- **`wb_hive_clear_with(h, dtor)`** — clear the hive, handing every LIVE element to a destructor first. The library
+  previously only had `wb_hive_clear`, which frees the block array and nothing else, so a hive of structs owning
+  `char*`/child hives/descriptors leaked every nested allocation on teardown.
+  Ported from the brain's `wubu_hive_clear_with`, with its defect fixed: that version casts a `void(*)(void*)` to
+  `int(*)(void*,void*)` to reuse `foreach`, which is undefined behaviour and skips the remaining elements whenever the
+  destructor happens to return nonzero. The portable version walks blocks directly and ignores the destructor's return.
+- **`docs/USAGE.md`** — the manual: contract, recipes, anti-patterns, migration paths, and the invariants worth testing.
+- **`templates/starter/`** — a buildable copy-me project (`make && ./starter`) showing stable addresses across churn,
+  `drop_at` sweeps, and `clear_with` teardown. Demonstrates that `strdup` is not C11 and must not creep into a strict
+  C11 project.
+- `tests/wb_hive_test.c` — destructor-count and no-double-destruct coverage for `clear_with` (62 checks, 0 failed).
+
 # Changelog
 
 WuBuHIVE is the hive work extracted from the WWW engine (`~WuBu~/src/core/`).

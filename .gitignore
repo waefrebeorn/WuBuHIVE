@@ -1,9 +1,5 @@
 build/
-*.exe
 *.o
 *.a
-*.obj
-*.lib
-*.dll
-*.so
-*.dylib
+*.exe
+templates/starter/starter
