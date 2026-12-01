@@ -208,6 +208,7 @@ int main(void)
     for (int i = 0; i < 100; i++) if (g_jobs_run[i] != 1) again = 0;
     CHECK(again, "the pool keeps its run-once guarantee after many maps");
 
+    state_free(&base);   /* ASan: the reference partition's 4000-byte hits array */
     wb_pool_free(p);
     printf("%d checks, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
