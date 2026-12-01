@@ -59,7 +59,28 @@ endif
 
 # make's built-in CC default is `cc`, which does not exist on this box; set it
 # explicitly. A command-line `make CC=clang` still overrides this.
+# `CC = gcc` lets PATH choose the compiler, and PATH is not always kind: a second toolchain
+# earlier on it can answer -dumpversion (and even report a libasan path) while being unable to
+# spawn its own cc1 -- every compile then dies with "cannot execute 'cc1': CreateProcess: No such
+# file or directory", which reads like a source error and stops the build before it starts.
+# Probe with a real front-end run once, and fall back to the MSYS2 mingw64 compiler when the
+# ambient one cannot compile a one-line file.
 CC = gcc
+# origin is `file` here (the assignment above) unless the caller passed CC=... on the command line
+ifeq ($(origin CC),file)
+  # Ask the compiler where its own cc1 is rather than compiling a probe file: no shell quoting
+  # is involved (make's $(shell) runs under cmd.exe on Windows, which passes quotes through and
+  # makes a correct gcc look broken), and the path gcc names is exactly the one it fails to
+  # CreateProcess when a second toolchain is earlier on PATH.
+  CC1_PATH := $(strip $(shell $(CC) -print-prog-name=cc1))
+  ifeq ($(wildcard $(CC1_PATH)),)
+    CC_FALLBACK := $(firstword $(wildcard C:/msys64/mingw64/bin/gcc.exe) $(wildcard /c/msys64/mingw64/bin/gcc.exe))
+    ifneq ($(CC_FALLBACK),)
+      CC := $(CC_FALLBACK)
+      $(info note: $(CC1_PATH) does not exist -- the gcc on PATH cannot spawn its cc1; using $(CC_FALLBACK))
+    endif
+  endif
+endif
 AR ?= ar
 CFLAGS  ?= -std=c11 -O2 -Wall -Wextra
 CFLAGS  += -Iinclude
