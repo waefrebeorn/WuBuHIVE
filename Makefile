@@ -226,8 +226,8 @@ check-all: check san
 endif
 
 build/san/wb_hive_test$(EXE):      tests/wb_hive_test.c      src/wb_hive.c | build/san
-build/san/test_hive_model$(EXE): tests/wb_hive_model_test.c src/wb_hive.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^
+build/san/test_hive_model$(EXE): tests/wb_hive_model_test.c src/wb_hive.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^
 build/san/wb_tagheap_test$(EXE):   tests/wb_tagheap_test.c   src/wb_tagheap.c src/wb_hive.c src/wb_tls.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^ $(PTHREAD)
