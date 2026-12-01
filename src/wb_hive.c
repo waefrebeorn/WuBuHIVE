@@ -9,13 +9,22 @@
 static wb_hive_block *wb_hive_block_new(wb_hive *h) {
     wb_hive_block *b = (wb_hive_block *)calloc(1, sizeof(*b));
     if (!b) return NULL;
-    b->elems = (unsigned char *)calloc(h->block_cap * h->elem_size, 1);
-    b->skip  = (uint8_t *)calloc(h->block_cap, 1);
+    size_t cap = h->block_cap;
+    if (h->max_block_cap > cap && h->tail) {
+        cap = h->tail->cap * 2;
+        if (cap > h->max_block_cap) cap = h->max_block_cap;
+        if (cap < h->block_cap) cap = h->block_cap;
+    }
+    b->elems = (unsigned char *)calloc(cap * h->elem_size, 1);
+    b->skip  = (uint8_t *)calloc(cap, 1);
     if (!b->elems || !b->skip) { free(b->elems); free(b->skip); free(b); return NULL; }
     /* a fresh block has NO live slots: skip must be 1 (erased) everywhere,
      * otherwise foreach would visit never-written slots. */
-    memset(b->skip, 1, h->block_cap);
-    b->cap = h->block_cap;
+    memset(b->skip, 1, cap);   /* the grown cap, not block_cap: the tail slots of a
+                                * bigger block would otherwise read as live and break
+                                * the live-count invariant (validate -1, caught by the
+                                * growth bench the first time it ran) */
+    b->cap = cap;
     b->live = 0;
     b->next = NULL;
     return b;
@@ -76,6 +85,12 @@ int wb_hive_init(wb_hive *h, size_t elem_size, size_t block_cap) {
     h->block_cap = block_cap ? block_cap : 64;
     return 0;
 }
+int wb_hive_init_growing(wb_hive *h, size_t elem_size, size_t block_cap, size_t max_block_cap) {
+    if (wb_hive_init(h, elem_size, block_cap) != 0) return -1;
+    h->max_block_cap = (max_block_cap > block_cap) ? max_block_cap : 0;
+    return 0;
+}
+
 
 void wb_hive_clear(wb_hive *h) {
     if (!h) return;
@@ -85,10 +100,11 @@ void wb_hive_clear(wb_hive *h) {
     free(h->bidx);
     /* preserve the configuration (element size + block capacity): clear is a
      * content reset, not a de-initialisation. */
-    size_t es = h->elem_size, bc = h->block_cap;
+    size_t es = h->elem_size, bc = h->block_cap, mc = h->max_block_cap;
     memset(h, 0, sizeof(*h));
     h->elem_size = es;
     h->block_cap = bc;
+    h->max_block_cap = mc;
 }
 
 void wb_hive_clear_with(wb_hive *h, void (*dtor)(void *elem)) {

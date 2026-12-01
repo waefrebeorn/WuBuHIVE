@@ -44,7 +44,17 @@ typedef struct {
 
 typedef struct {
     size_t       elem_size;
-    size_t       block_cap;
+    size_t       block_cap;       /* capacity of the FIRST block (and of every
+                                     block when max_block_cap == 0) */
+    size_t       max_block_cap;   /* 0 = fixed-size blocks. Otherwise each new
+                                     block doubles the previous one's capacity up
+                                     to this ceiling, which is what std::hive does
+                                     (P0447: geometric growth between a min and a
+                                     max, default max 8192). At 5M elements and a
+                                     fixed 256 the hive needs 19532 blocks; doubling
+                                     to 8192 needs ~615, so the block index, the
+                                     per-block allocations and drop's binary search
+                                     all shrink with it. */
     wb_hive_block *head, *tail;
     size_t       n_blocks, total_live;
     wb_hive_slot *free_entries;   /* LIFO stack of reusable slots */
@@ -65,6 +75,10 @@ typedef struct {
 
 /* elem_size must be > 0; block_cap is the fixed slots-per-block. */
 int  wb_hive_init(wb_hive *h, size_t elem_size, size_t block_cap);
+/* Same, but blocks double in capacity up to max_block_cap (0 = fixed, identical
+ * to wb_hive_init). Growth trades up to max_block_cap-1 unused slots of slack for
+ * far fewer blocks; nothing about slot stability or erase changes. */
+int  wb_hive_init_growing(wb_hive *h, size_t elem_size, size_t block_cap, size_t max_block_cap);
 void wb_hive_clear(wb_hive *h);
 
 /* Acquire a live element slot (contents undefined), or NULL when out of memory.

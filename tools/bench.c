@@ -112,9 +112,29 @@ int main(void) {
         double t0 = now_s();
         for (long i = 0; i < M; i++) wb_hive_drop(&h, v[i]);
         double t1 = now_s();
-        printf("hive    drop rand   %8.1f ns/op   (%ld blocks, pointer lookup)\n",
+        printf("hive    drop rand   %8.1f ns/op   (%zu blocks, pointer lookup, fixed 256)\n",
                (t1 - t0) * 1e9 / (double)M, h.n_blocks);
 
+        free(v); wb_hive_clear(&h);
+    }
+    {
+        const long M = 300000;
+        wb_hive h;
+        if (wb_hive_init_growing(&h, sizeof(elem), 256, 8192) != 0) return 1;
+        void **v = (void **)malloc((size_t)M * sizeof(void *));
+        if (!v) return 1;
+        for (long i = 0; i < M; i++) v[i] = wb_hive_emit(&h);
+        unsigned long long r2 = 88172645463325252ull;
+        for (long i = M - 1; i > 0; i--) {
+            r2 ^= r2 << 13; r2 ^= r2 >> 7; r2 ^= r2 << 17;
+            long j = (long)(r2 % (unsigned long long)(i + 1));
+            void *t = v[i]; v[i] = v[j]; v[j] = t;
+        }
+        double t0 = now_s();
+        for (long i = 0; i < M; i++) wb_hive_drop(&h, v[i]);
+        double t1 = now_s();
+        printf("hive    drop rand   %8.1f ns/op   (%zu blocks, pointer lookup, growing)\n",
+               (t1 - t0) * 1e9 / (double)M, h.n_blocks);
         free(v); wb_hive_clear(&h);
     }
     {
@@ -169,6 +189,28 @@ int main(void) {
         printf("hive    iterate 50%%holes %5.2f ns/live elem  (%zu live of %ld)\n",
                (t1 - t0) * 1e9 / (double)(live * 10), live, M);
         free(v); wb_hive_clear(&h);
+    }
+
+    /* 7. block growth policy: fixed capacity vs doubling up to a ceiling
+     * (std::hive's default shape). Same insert work, fewer blocks -- and the
+     * block count is what the sorted drop index and the per-block calloc scale with. */
+    {
+        const long M = 5000000;
+        struct { const char *name; size_t maxcap; } cfg[2] = { {"fixed 256", 0}, {"grow 256->8192", 8192} };
+        for (int c = 0; c < 2; c++) {
+            wb_hive h;
+            if (wb_hive_init_growing(&h, sizeof(elem), 256, cfg[c].maxcap) != 0) return 1;
+            double t0 = now_s();
+            for (long i = 0; i < M; i++) {
+                elem *e = (elem *)wb_hive_emit(&h);
+                if (!e) return 1;
+                e->id = (int)i;
+            }
+            double t1 = now_s();
+            printf("hive    grow %-14s %6.2f ns/op  %6zu blocks  validate=%d\n",
+                   cfg[c].name, (t1 - t0) * 1e9 / (double)M, h.n_blocks, wb_hive_validate(&h));
+            wb_hive_clear(&h);
+        }
     }
 
     return (int)(g_sink & 0);

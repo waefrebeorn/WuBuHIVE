@@ -94,6 +94,7 @@ Headers are in `include/`, each self-contained and documented where it is declar
 | iterate a full hive | **1.81 ns/elem** | whole-word fast path; `std::hive` measures 1.77 on a Xeon (Lemire) |
 | `wb_hive_drop`, random order, 1172 blocks | **70.8 ns** | was **1810 ns** before the sorted block index |
 | `wb_hive_drop_at` with a handle | 7.1 ns | no lookup at all |
+| `wb_hive_drop` random, **growing** blocks (41 vs 1172) | **24.8 ns** | `wb_hive_init_growing(h, es, 256, 8192)` |
 
 Read the second row honestly: **for a pure same-size alloc/free cycle, malloc is faster** — glibc's fastbin is a
 one-slot LIFO too. The hive is not sold on that microbenchmark. It is sold on never moving your objects, on iterating
@@ -112,6 +113,23 @@ The random-drop row is the one that changed this week: `drop()` used to walk the
 a bare pointer — 1810 ns/op at 1172 blocks, i.e. **257× slower than `drop_at`**. Blocks are now kept in an index sorted
 by address and the lookup is a binary search, so the unlucky drop costs ~11 compares instead of 1172. If you know the
 slot, `drop_at` is still 10× faster than that — the `wb_hive_slot {block, slot}` handle exists exactly for hot loops.
+
+### Block growth is a policy, and it pays where it counts
+
+`wb_hive_init` gives fixed-size blocks. `wb_hive_init_growing(h, elem_size, first_cap, max_cap)` doubles each block's
+capacity up to `max_cap` — the shape `std::hive` uses by default (P0447: geometric growth between a minimum and a
+maximum, default ceiling 8192). At 5 M elements that is **615 blocks instead of 19 532**, and it is measured, not
+assumed:
+
+| workload | fixed 256 | growing 256→8192 |
+|---|---|---|
+| append 5 M elements | 8.51 ns/op | 9.07 ns/op (**+6.6 %**) |
+| 300 k elements, random-order `drop` | 67.8 ns/op (1172 blocks) | **24.8 ns/op** (41 blocks, **2.7× faster**) |
+
+Growth costs a little on append (bigger `calloc`s, up to `max_cap-1` slots of slack) and pays back several times over
+on the erase path, because `drop`'s binary search scales with the block count. For a churn-heavy hive — the case this
+library exists for — use `wb_hive_init_growing`. It stays opt-in because `wb_hive_init`'s fixed blocks are what every
+existing caller's capacity arithmetic assumes.
 
 ## Documentation
 
