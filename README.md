@@ -188,6 +188,11 @@ boundaries, double-drop, unknown-pointer drop, freelist exhaustion and recycling
 destructor counts under `clear_with`, scrambled drop order, NULL callbacks, and `wb_hive_validate` catching a corrupted
 live count, an unsorted block index, and a short index (`-1`…`-5`).
 
+`make test-vendored` fails if a consumer that **vendors** this module holds a copy that has drifted (currently the WWW
+repo's `src/core/wb_hive.[ch]`, which is how the two silently diverged by 194 lines until it was noticed). It prints the
+canonical and vendored hashes and the exact `cp` to fix it; on a machine with no consumer it exits **77** and is treated
+as a skip, never a pass. `WUBU_HIVE_CONSUMERS="/a /b"` points it wherever the copies live.
+
 `make san` builds the same gates plus the example under **AddressSanitizer and UndefinedBehaviorSanitizer** and runs
 all nine: every one is clean (no leaks, no UB reports). That target exists because its first run found a real bug — the
 suite itself dropped three elements that still owned `strdup`ed strings, which is precisely the `drop`-is-not-a-

@@ -30,7 +30,7 @@ THREAD_SRC := src/wb_pool.c
 LIB      := build/libwubuhive.a
 OBJ      := $(patsubst src/%.c,build/%.o,$(SRC) $(THREAD_SRC))
 
-GATES    := test-examples test-hive test-tagheap test-budget test-frame test-atomic test-tls \
+GATES    := test-vendored test-examples test-hive test-tagheap test-budget test-frame test-atomic test-tls \
             test-pool test-threadheap
 
 .PHONY: all test $(GATES) clean
@@ -126,6 +126,11 @@ examples: $(EXAMPLES)
 
 build/spatial_hash: examples/spatial_hash.c src/wb_hive.c | build
 	$(CC) $(CFLAGS) -Iinclude -o $@ examples/spatial_hash.c src/wb_hive.c
+
+# A consumer that vendors this module must hold byte-identical copies. Exit 77 (no
+# consumer on this machine) is a skip, not a pass -- see tools/check_vendored.sh.
+test-vendored:
+	@sh tools/check_vendored.sh; rc=$$?; [ $$rc -eq 77 ] && exit 0; exit $$rc
 
 test-examples: examples
 	@for e in $(EXAMPLES); do echo "== $$e"; ./$$e; done
