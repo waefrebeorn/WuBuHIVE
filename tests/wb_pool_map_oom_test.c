@@ -15,6 +15,7 @@
 #include <sched.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <time.h>
 
 extern _Atomic long g_alloc_calls, g_fail_at, g_failures, g_outstanding;
