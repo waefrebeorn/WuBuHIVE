@@ -17,10 +17,12 @@
 # compiled. A build must not depend on which mkdir PATH happens to win.
 
 ifeq ($(OS),Windows_NT)
-  # %COMSPEC% is the real interpreter. Plain `cmd.exe` can resolve to MSYS2's msys2.CMD
-  # wrapper in CI, and that wrapper reads a "/c" inside an argument (tools/check_vendored.c)
-  # as its own switch, truncating the command into "'heck_vendored.c' is not recognized".
-  SHELL      := $(if $(COMSPEC),$(COMSPEC),cmd.exe)
+  # Bare `cmd.exe`, never the full %COMSPEC% path: make only adds its /c special-casing
+  # when SHELL is the plain name. Given a path, it invokes the interpreter sh-style and
+  # cmd just echoes the recipe (each one printing its banner) while make reports success.
+  # A bare name can resolve to MSYS2's msys2.CMD wrapper in CI, which reads a "/c" inside
+  # an argument as its own switch -- that is why every recipe path goes through WINPATH.
+  SHELL      := cmd.exe
   EXE        := .exe
   MKBUILD    := if not exist build mkdir build
   MKSAN      := if not exist build\san mkdir build\san
