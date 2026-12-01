@@ -224,6 +224,11 @@ ahead of the real one on PATH fails with *Access is denied*, which aborted the b
 `./build/x.exe` is not a runnable path under `cmd`. Use `mingw32-make` (`make` is not on PATH in a stock MSYS2 shell),
 and prefer the make targets over typing binary paths by hand.
 
+The Makefile picks its shell from `MAKE_HOST`: a native `mingw32-make` (default `sh.exe` here is the
+unusable bundle on PATH) gets `cmd.exe`, while an MSYS2/Cygwin make — a POSIX build that always invokes
+`SHELL -c` — keeps `/bin/sh`. Handing cmd to the POSIX make is not a style choice: cmd prints its banner,
+echoes the recipe and exits 0, so the build reports success and compiles nothing.
+
 ## Portability
 
 **Thread-local storage.** `wb_tls` is the one place that knows the answer:
