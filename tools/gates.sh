@@ -19,6 +19,18 @@ cd "$ROOT"
 BUILD=${BUILD:-build}
 EXPECT=${EXPECT:-}
 
+# A hang must be a named red build, not a six-hour stuck job. `timeout` is coreutils and absent on some
+# minimal shells, so it is used when present and skipped (with a note) when not.
+TIMEOUT_BIN=$(command -v timeout 2>/dev/null || true)
+GATE_TIMEOUT=${GATE_TIMEOUT:-300}
+run_gate() {
+    if [ -n "$TIMEOUT_BIN" ]; then
+        "$TIMEOUT_BIN" "$GATE_TIMEOUT" "$@"
+    else
+        "$@"
+    fi
+}
+
 with_exe() {
     case "$(uname -s 2>/dev/null || echo unknown)" in
         *_NT-*|MINGW*|MSYS*|CYGWIN*) printf '%s.exe' "$1" ;;
@@ -59,9 +71,9 @@ for g in $GATES; do
         missing=$((missing + 1))
         continue
     fi
-    line=$("$bin" | sed -n 's/^\([0-9][0-9]*\) checks, \([0-9][0-9]*\) failed$/\1 \2/p' | tail -n 1)
+    line=$(run_gate "$bin" | sed -n 's/^\([0-9][0-9]*\) checks, \([0-9][0-9]*\) failed$/\1 \2/p' | tail -n 1)
     if [ -z "$line" ]; then
-        echo "gates: $g printed no check summary" >&2
+        echo "gates: $g printed no check summary (timed out after ${GATE_TIMEOUT}s, or crashed)" >&2
         failed=$((failed + 1))
         continue
     fi
@@ -82,7 +94,7 @@ for g in $EXIT_GATES; do
         continue
     fi
     # --skip-ok: "nothing to check" (no vendored consumer) is acceptable here, drift is not
-    if "$bin" --skip-ok >/dev/null 2>&1; then
+    if run_gate "$bin" --skip-ok >/dev/null 2>&1; then
         printf '  %-22s %5s         exit 0\n' "$g" "run"
     else
         echo "gates: $g exited nonzero" >&2
