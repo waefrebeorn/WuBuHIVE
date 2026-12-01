@@ -1,3 +1,14 @@
+## 2026-12-01 (later)
+
+- **`examples/spatial_hash.c`** — the canonical justification as a runnable program: a 32x32 grid whose buckets hold raw
+  `entity*` across 4000 emits, 1334 drops and 500 recycled-slot reuses, asserting that every surviving pointer still
+  identifies its own entity (the assertion `vector`+swap-erase would fail). Also demonstrates erase-during-sweep and a
+  neighbour query that is a bucket lookup rather than a scan. It is a **gate** (`test-examples`, first in `make test`):
+  an example that does not run is documentation that has already rotted.
+- `tools/skipspike.c` — boolean vs jump-counting skipfield, measured: the boolean field wins at 0/25/50/75/90 %
+  erasures (1.5x-2.3x), so the eraser rewrite was spiked and refused, not deferred.
+- `wb_hive_foreach` whole-word fast path: dense iteration 2.13 -> 1.81 ns/element.
+
 ## 2026-12-01
 
 - **`wb_hive_clear_with(h, dtor)`** — clear the hive, handing every LIVE element to a destructor first. The library

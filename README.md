@@ -118,6 +118,9 @@ slot, `drop_at` is still 10× faster than that — the `wb_hive_slot {block, slo
 - **[`docs/USAGE.md`](docs/USAGE.md)** — the manual. The contract in full, the three mistakes everyone makes, recipes
   (entity stores, pools with erase-during-iteration, elements that own memory, per-frame scratch, tagged lifetimes,
   budgets), when *not* to use it, and migrations from `malloc`-per-object, FIFO rings, and `vector` + swap-erase.
+- **[`examples/spatial_hash.c`](examples/spatial_hash.c)** — a spatial hash whose buckets hold raw `entity*` across
+  4000 emits, 1334 drops and 500 slot reuses, with the assertion that would fail under `vector`+swap-erase: every
+  surviving pointer still identifies its own entity. Built and run by the gate (`make test-examples`).
 - **[`templates/starter/`](templates/starter/)** — copy-me project, also built by `make starter` so the docs cannot
   drift from something that compiles. Shows stable addresses across 400 churn cycles, `drop_at` sweeps, and
   `clear_with` teardown.

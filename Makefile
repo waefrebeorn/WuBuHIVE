@@ -30,7 +30,7 @@ THREAD_SRC := src/wb_pool.c
 LIB      := build/libwubuhive.a
 OBJ      := $(patsubst src/%.c,build/%.o,$(SRC) $(THREAD_SRC))
 
-GATES    := test-hive test-tagheap test-budget test-frame test-atomic test-tls \
+GATES    := test-examples test-hive test-tagheap test-budget test-frame test-atomic test-tls \
             test-pool test-threadheap
 
 .PHONY: all test $(GATES) clean
@@ -118,3 +118,16 @@ skipspike: tools/skipspike.c
 	$(CC) $(CFLAGS) -O2 -o build/skipspike tools/skipspike.c
 
 .PHONY: skipspike
+
+# Examples are built AND run by the gate: an example that does not run is documentation.
+EXAMPLES := build/spatial_hash
+
+examples: $(EXAMPLES)
+
+build/spatial_hash: examples/spatial_hash.c src/wb_hive.c | build
+	$(CC) $(CFLAGS) -Iinclude -o $@ examples/spatial_hash.c src/wb_hive.c
+
+test-examples: examples
+	@for e in $(EXAMPLES); do echo "== $$e"; ./$$e; done
+
+.PHONY: examples test-examples
