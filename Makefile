@@ -93,7 +93,7 @@ LIB      := build/libwubuhive.a
 OBJ      := $(patsubst src/%.c,build/%.o,$(SRC) $(THREAD_SRC))
 
 GATES    := test-vendored test-examples test-hive test-hive-model test-tagheap test-tagheap-model test-budget test-frame test-atomic test-tls \
-            test-pool test-threadheap
+            test-pool test-pool-model test-threadheap
 
 .PHONY: all test check check-all $(GATES) clean starter bench skipspike examples san compare_brain
 
@@ -177,6 +177,14 @@ build/test_pool$(EXE): tests/wb_pool_test.c src/wb_pool.c src/wb_hive.c | build
 test-pool: build/test_pool$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
+# test-pool-model: the pool's contract is the partition, not the threading. Every element of
+# [0,n) exactly once, contiguous chunks, the same split at any thread count -- and the chunk
+# math must survive nslots near n (it used `long`, which is 32 bits on Windows).
+build/test_pool_model$(EXE): tests/wb_pool_model_test.c src/wb_pool.c src/wb_hive.c | build
+	$(CC) $(CFLAGS) $(PTHREAD) $(call WINPATHS,$^) -o $(call WINPATH,$@)
+test-pool-model: build/test_pool_model$(EXE)
+	$(RUN)$(call WINPATH,$<)
+
 # test-threadheap: per-thread tag heaps (threaded)
 build/test_threadheap$(EXE): tests/wb_threadheap_test.c src/wb_tagheap.c src/wb_hive.c src/wb_tls.c | build
 	$(CC) $(CFLAGS) $(PTHREAD) $(call WINPATHS,$^) -o $(call WINPATH,$@)
@@ -231,7 +239,7 @@ ASAN_SO := $(shell $(CC) -print-file-name=libasan.so)
 HAVE_ASAN := $(if $(or $(wildcard $(ASAN_A)),$(wildcard $(ASAN_SO))),yes,no)
 
 SANFLAGS := -std=c11 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude
-SAN_BINS := build/san/wb_hive_test$(EXE) build/san/test_hive_model$(EXE) build/san/wb_tagheap_test$(EXE)             build/san/test_tagheap_model$(EXE) build/san/wb_budget_test$(EXE) \
+SAN_BINS := build/san/wb_hive_test$(EXE) build/san/test_hive_model$(EXE) build/san/wb_tagheap_test$(EXE)             build/san/test_tagheap_model$(EXE) build/san/test_pool_model$(EXE) build/san/wb_budget_test$(EXE) \
             build/san/wb_frame_test$(EXE) build/san/wb_atomic_test$(EXE) build/san/wb_tls_test$(EXE) \
             build/san/wb_pool_test$(EXE) build/san/wb_threadheap_test$(EXE) build/san/spatial_hash$(EXE)
 
@@ -274,6 +282,8 @@ build/san/wb_tls_test$(EXE):       tests/wb_tls_test.c       src/wb_tls.c | buil
 	@$(CC) $(SANFLAGS) -o $@ $^ $(PTHREAD)
 build/san/wb_pool_test$(EXE):      tests/wb_pool_test.c      src/wb_pool.c src/wb_hive.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^ $(PTHREAD)
+build/san/test_pool_model$(EXE): tests/wb_pool_model_test.c src/wb_pool.c src/wb_hive.c | build/san
+	@$(CC) $(SANFLAGS) $(PTHREAD) -o $@ $^
 build/san/wb_threadheap_test$(EXE): tests/wb_threadheap_test.c src/wb_tagheap.c src/wb_hive.c src/wb_tls.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^ $(PTHREAD)
 build/san/spatial_hash$(EXE):      examples/spatial_hash.c   src/wb_hive.c | build/san

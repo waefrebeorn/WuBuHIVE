@@ -13,11 +13,11 @@ e->target = wb_hive_emit(&entities);   /* point at it forever; nothing ever move
 wb_hive_drop(&entities, e);            /* O(1): one skip byte + one freelist entry */
 ```
 
-C11, no dependencies, no global state. `make` builds it; `make test` runs **15627 adversarial checks**.
+C11, no dependencies, no global state. `make` builds it; `make test` runs **17649 adversarial checks**.
 
 ```sh
 git clone https://github.com/waefrebeorn/WuBuHIVE && cd WuBuHIVE
-make && make test                                    # 15627 checks, 0 failed
+make && make test                                    # 17649 checks, 0 failed
 make bench                                           # the numbers quoted below
 cp -r templates/starter ~/myproject && cd ~/myproject && make && ./starter
 ```
@@ -189,8 +189,8 @@ sh tools/gates.sh   # run the gates and assert the check count below is still tr
 **exits 2** instead of passing quietly — a skip that looks like a pass is how "verified" becomes a lie. CI runs the real
 thing on Linux with both gcc and clang.
 
-`make test` runs ten gates: `test-hive`, `test-tagheap`, `test-budget`, `test-frame`, `test-atomic`, `test-tls`,
-`test-pool`, `test-threadheap` — **15627 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
+`make test` runs eleven gates: `test-hive`, `test-tagheap`, `test-budget`, `test-frame`, `test-atomic`, `test-tls`,
+`test-pool`, `test-threadheap` — **17649 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
 boundaries, double-drop, unknown-pointer drop, freelist exhaustion and recycling, address stability across churn,
 destructor counts under `clear_with`, scrambled drop order, NULL callbacks, and `wb_hive_validate` catching a corrupted
 live count, an unsorted block index, and a short index (`-1`…`-6`).
@@ -203,6 +203,17 @@ registry record straight back with `used = 0` — with a 64-byte block, three li
 the same address and the first two were silently overwritten. Ownership now ends only at `reset_tag`. Proved by
 reintroducing the defect in a scratch copy: the gate reports 111 failures, all `a live allocation never overlaps
 another live one`.
+
+`test-pool-model` treats the worker pool's promise as arithmetic, not threading: `wb_pool_map()` must split
+`[0,n)` into contiguous, disjoint chunks covering every element exactly once, hand each chunk a unique slot, and
+produce the *identical* split at 1, 2 and 4 threads — callers reduce slot partials, so a partition that moves changes
+their answer. It found one measured defect: the chunk formula was `(long)i * n / nslots`, and `long` is 32 bits on
+Windows, so a 300,000-element panel with 60,000 slots left **299,680 elements uncovered** (and negative quotients
+would hand others out twice as the panel grew). It also closed a latent one found by reading: if the job hive ever
+refused a record, `map()` returned at once — the rest of the partition was never submitted, `wb_pool_wait()` was
+skipped so already-submitted chunks were still running, and the caller was free to free the buffers those workers
+were writing into. The hive grows, so this was **not reproducible under normal memory** and is a hazard, not a
+measured defect; `map()` now waits for a recycled record and always waits before returning, which removes the path.
 
 `test-hive-model` is the one gate that does not trust this repository's idea of correct: it keeps a flat-array
 reference model beside the hive and replays deterministic pseudo-random op streams (emit, drop by pointer, drop by

@@ -13,6 +13,7 @@
 #include "wb_hive.h"
 
 #include <pthread.h>
+#include <stdint.h>
 #include <stdlib.h>
 
 /* Debug builds validate the hive after every mutation: a broken invariant is
@@ -68,7 +69,10 @@ static void *wb_pool_worker(void *arg) {
         pthread_mutex_lock(&p->m);
         wb_hive_drop(&p->jobs, j);
         WB_POOL_CHECK_HIVE(p);
+        /* wake a producer waiting for queue space on every recycled record; broadcast
+         * when the pool drains so waiters (and map's tail wait) never miss it */
         if (--p->pending == 0) pthread_cond_broadcast(&p->cv);
+        else pthread_cond_signal(&p->cv);
         pthread_mutex_unlock(&p->m);
     }
 }
@@ -148,12 +152,24 @@ void wb_pool_map(wb_pool *p, wb_pool_map_fn fn, int n, int nslots, void *user) {
     if (!p || !fn || n <= 0 || nslots <= 0) return;
     if (nslots > n) nslots = n;
     for (int i = 0; i < nslots; i++) {
-        int start = (int)((long)i * n / nslots);
-        int end   = (int)((long)(i + 1) * n / nslots);
+        /* int64_t, not long: on Windows long is 32 bits, so (long)i * n wrapped for large
+         * panels (n=300000, nslots=60000 left 299680 elements uncovered and would have
+         * double-covered others once the quotient went negative). */
+        int start = (int)((int64_t)i * n / nslots);
+        int end   = (int)((int64_t)(i + 1) * n / nslots);
         pthread_mutex_lock(&p->m);
         if (p->shutdown) { pthread_mutex_unlock(&p->m); return; }
-        wb_pool_job *j = (wb_pool_job *)wb_hive_emit(&p->jobs);
-        if (!j) { pthread_mutex_unlock(&p->m); return; }
+        /* The job queue is a fixed-capacity hive (64 records in flight). Returning here when
+         * it is momentarily full silently abandoned the rest of the partition -- a 300000
+         * element panel with 60000 slots ran 59984 chunks, left 80 elements untouched, and
+         * returned without waiting for the chunks it had already submitted, so the caller
+         * could free buffers while workers were still writing into them. Wait for a worker
+         * to recycle a record instead: backpressure, not truncation. */
+        wb_pool_job *j;
+        while (!(j = (wb_pool_job *)wb_hive_emit(&p->jobs))) {
+            if (p->shutdown) { pthread_mutex_unlock(&p->m); return; }
+            pthread_cond_wait(&p->cv, &p->m);
+        }
         j->fn = NULL; j->user = user; j->map_fn = fn;
         j->start = start; j->end = end; j->slot = i; j->next = NULL;
         if (p->tail) p->tail->next = j; else p->head = j;

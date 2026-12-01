@@ -1,3 +1,22 @@
+## 2026-12-01 (pool: two ways `map` could quietly not map)
+
+- **32-bit chunk arithmetic.** `wb_pool_map()` computed `(long)i * n / nslots`; `long` is 32 bits on Windows, so
+  `i * n` wrapped for large panels. Measured with 300000 elements over 60000 slots: **299680 elements uncovered**,
+  and the negative quotients would have handed other elements out twice as soon as the panel grew further. Now
+  `int64_t`, and the same multiplication in `tools/skipspike.c` was fixed with it.
+- **The partition could be abandoned mid-flight (latent, not reproduced).** If `wb_hive_emit()` ever refused a
+  record, `map()` returned at once: the remaining chunks were never submitted, `wb_pool_wait()` was skipped so
+  already-submitted chunks were still running, and the caller was free to free the buffers those workers were
+  writing into. The job hive grows, so this did not reproduce under normal memory — a source-reading hazard, not a
+  measured defect. `map()` now waits for a recycled record (workers signal on every drop, not only when the pool
+  drains) and always waits before returning, which removes the path entirely.
+- **New gate `test-pool-model` (2022 checks)**: coverage is measured per element — every index of `[0,n)` written
+  exactly once — plus chunk bounds, adjacency, unique slots, the same partition at 1/2/4 threads, `n < nslots`
+  clamping, degenerate maps, and a 300000×60000 panel that exercises the 32-bit trap. Proven to fire: with `long`
+  restored, the large-panel check fails (2 failures, elements uncovered). The abandonment path does not fail the
+  gate — its variant passes, which is exactly why it is recorded as a hazard rather than a defect.
+- Suite total: **17649 checks** (eleven gates).
+
 ## 2026-12-01 (tagheap: a full block was handed out again)
 
 - **`wb_tagheap_alloc()` marked a full block `in_use = 0`** when it switched to a new block. This heap has no

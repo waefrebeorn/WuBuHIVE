@@ -13,6 +13,7 @@
  *
  * Build: make skipspike
  */
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,7 +32,7 @@ static void build(int erased_permille) {
     unsigned long long r = 0x9E3779B97F4A7C15ull;
     memset(skip_bool, 0, N);
     memset(skip_jump, 0, N);
-    long want = (long)N * erased_permille / 1000;
+    int64_t want = (int64_t)N * erased_permille / 1000;  /* long is 32-bit on Windows */
     for (long k = 0; k < want; k++) {
         r ^= r << 13; r ^= r >> 7; r ^= r << 17;
         skip_bool[r % (unsigned long long)N] = 1;
