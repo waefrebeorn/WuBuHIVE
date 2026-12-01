@@ -18,6 +18,7 @@
  * that was really its own arithmetic. */
 _Atomic long g_alloc_calls;      /* every t_* call so far, reset by the harness */
 _Atomic long g_fail_at;          /* fail when g_alloc_calls reaches this ordinal; 0 = never */
+_Atomic long g_fail_from;        /* fail every allocation from this ordinal onward; 0 = never (persistent mode) */
 _Atomic long g_failures;         /* how many times a failure was actually injected */
 _Atomic long g_outstanding;      /* successful allocations minus frees: nonzero after a teardown is a leak */
 
@@ -69,6 +70,10 @@ static int should_fail(void)
     long n  = atomic_fetch_add(&g_alloc_calls, 1) + 1;
     long at = atomic_load(&g_fail_at);
     if (at > 0 && n == at) { atomic_fetch_add(&g_failures, 1); return 1; }
+    /* Persistent mode: every allocation from g_fail_from on fails. A one-shot failure can always be survived by
+     * retrying once, so a retry loop's termination cannot be tested with it. */
+    long from = atomic_load(&g_fail_from);
+    if (from > 0 && n >= from) { atomic_fetch_add(&g_failures, 1); return 1; }
     return 0;
 }
 

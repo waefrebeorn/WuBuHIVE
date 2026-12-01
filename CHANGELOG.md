@@ -13,6 +13,11 @@
 - The gate was vacuous in its first draft (32 chunks fit in the first block, so the injected failure never happened and
   a truncating mutant passed). It now submits `WB_POOL_JOBS_CAP + 32` chunks to force growth and asserts the injection
   actually fired. Mutation check: truncating mutant fails 2 of 4 checks; the real code passes all 4.
+- **Persistent-failure mode in the OOM shim** (`g_fail_from`): one-shot injection can always be survived by retrying
+  once, so it cannot test whether a retry loop *terminates*. Phase 2 of the gate fails every allocation from a chosen
+  ordinal, uses a fresh pool (a recycled freelist is exactly what makes a permanent failure survivable), and requires
+  `wb_pool_map` to return -1 having run nothing. Mutation check: restoring the unconditional
+  `pthread_cond_wait` makes phase 2 deadlock and the watchdog fails the gate with exit 2.
 
 ## 2026-12-01 (thread heaps, and the hardcoded numbers that hid two bugs)
 
