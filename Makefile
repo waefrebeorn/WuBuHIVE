@@ -219,7 +219,9 @@ else
 # Each binary prints its own ASan/UBSan report on failure, so the loop needs no
 # printf/tail (neither exists in cmd).
 san: $(SAN_BINS)
+	@echo san: $(words $(SAN_BINS)) binaries under $(SANFLAGS)
 	@$(foreach b,$(SAN_BINS),$(RUN)$(call WINPATH,$(b)) && ) cd .
+	@echo san: all $(words $(SAN_BINS)) binaries clean
 
 check-all: check san
 	@echo check-all: gates + sanitizers green
