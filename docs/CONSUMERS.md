@@ -19,12 +19,19 @@ contract: **it erases by payload pointer**, and that single choice is what it co
 `make compare_brain` links both implementations, read-only, over identical work (100 k caller-owned ints: fill, foreach,
 erase-and-reinsert every even slot, drain the rest). ns per slot-op:
 
-| operation | brain `wubu_hive` | canonical `wb_hive` |
-|---|---|---|
-| fill | 8.7 | **4.5** |
-| iterate | 2.1 | **1.3** |
-| churn (erase even + reinsert) | **12 777** | **5.0** |
-| drain (erase the rest) | **12 541** | **1.7** |
+| operation | brain, before | brain, after | canonical |
+|---|---|---|---|
+| fill | 8.7 | **6.4** | 4.3 |
+| iterate | 2.1 | 2.3 | 1.2 |
+| churn (erase even + reinsert) | **12 777** | **68.7** | 5.1 |
+| drain (erase the rest) | **12 541** | **4.6** | 2.2 |
+
+The brain's hive no longer scans to erase. It now keeps a pointer -> (block, slot) index,
+built **lazily on the first erase** so insert pays nothing for an index it may never need
+(building it eagerly made fill 125.7 ns -- slower than the scan it replaced; sizing it
+exactly in one pass brought fill to 6.4, better than the 8.7 it started at). Churn drops
+**186x**, drain **2 726x**, and the churn figure now includes the one-time index build
+amortised over 100 k operations.
 
 The gap is not constant-factor tuning. `wubu_hive_erase(h, ptr)` walks every block and every slot until it finds a slot
 whose *value* equals `ptr` — O(capacity) per erase, so erasing N elements is O(N²). Canonical `wb_hive_drop(h, elem)`
@@ -43,5 +50,7 @@ Not a drop-in: brain call sites erase by payload, so they must keep the slot han
    signature by finding the slot once and caching the mapping, but the point is to remove the search, not hide it.
 3. `clear_with` already matches canonical's `wb_hive_clear_with`, so teardown is unchanged.
 
-Until then the brain's hive is correct and its erase is quadratic — fine for a handful of live tissues, fatal for a
-per-token structure. That is a measured statement, not a preference.
+**Done (2026-12-01):** the index above was added inside `src/wubu_hive.c` with no call-site changes, because 44 files
+use `wubu_hive_t` and `test_hive_stress.c` reads `h.n_blocks`/`h.total_live`/`h.allocs` directly — the struct layout is
+the contract. The full canonical migration (erase by slot handle, no index table at all) remains the better endpoint,
+and is now a straightforward follow-up rather than an emergency.
