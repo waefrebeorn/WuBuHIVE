@@ -92,6 +92,29 @@ done
 
 [ "$missing" -eq 0 ] || { echo "gates: $missing gate(s) missing" >&2; exit 2; }
 
+# Every sanitized binary must be listed in SAN_BINS, and every SAN_BINS entry must have a rule. A
+# build/san/<name> rule that is not listed is never executed under ASan/UBSan -- a skip that looks
+# like a pass, which is the one failure mode this repo does not accept.
+san_tmp=$(mktemp -d 2>/dev/null || echo build/san.tmp)
+mkdir -p "$san_tmp"
+sed -n 's/.*SAN_BINS *:= *//p' Makefile | tr ' ' '\n' \
+    | sed -n 's#^build/san/\([A-Za-z0-9_]*\)\$(EXE)$#\1#p' | sort -u > "$san_tmp/listed"
+sed -n 's#^build/san/\([A-Za-z0-9_]*\)\$(EXE):.*#\1#p' Makefile | sort -u > "$san_tmp/rules"
+n_listed=$(wc -l < "$san_tmp/listed" | tr -d ' ')
+n_rules=$(wc -l < "$san_tmp/rules" | tr -d ' ')
+unrun=$(comm -13 "$san_tmp/listed" "$san_tmp/rules" | tr '\n' ' ')
+phantom=$(comm -23 "$san_tmp/listed" "$san_tmp/rules" | tr '\n' ' ')
+if [ -n "${unrun% }" ]; then
+    echo "gates: sanitizer rule(s) never run by 'make san': ${unrun% }" >&2
+    failed=$((failed + 1))
+fi
+if [ -n "${phantom% }" ]; then
+    echo "gates: SAN_BINS names with no rule: ${phantom% }" >&2
+    failed=$((failed + 1))
+fi
+printf '  %-22s %5s binaries           (ASan+UBSan, %s listed / %s rules)\n' "san-coverage" "$n_listed" "$n_listed" "$n_rules"
+rm -rf "$san_tmp"
+
 printf '%s\n' "  ----------------------------------------------------"
 printf '  %-22s %5s checks  %1s failed   (%s)\n' "total" "$total" "$failed" "$source"
 

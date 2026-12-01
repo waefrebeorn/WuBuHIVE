@@ -1,3 +1,12 @@
+## 2026-12-01 (sanitizers: a rule that is never run is a skip dressed as a pass)
+
+- **Found by inspection, not by a failure**: the atomic, budget and frame model gates each had a `build/san/...` rule
+  but were **not listed in `SAN_BINS`**, so `make san` never executed them under ASan/UBSan. Green CI, unrun binaries.
+- `SAN_BINS` now lists all **15** sanitized binaries, and `tools/gates.sh` derives both sets from the Makefile and fails
+  on any difference, naming the offender (`gates: sanitizer rule(s) never run by 'make san': test_atomic_model`).
+  Verified by deleting one name: the suite goes red and says which.
+- Every run now prints `san-coverage  15 binaries  (ASan+UBSan, 15 listed / 15 rules)`.
+
 ## 2026-12-01 (atomics: the ordering contract, tested where it is load-bearing)
 
 - **New gate `test-atomic-model` (1009 checks)**. The seven-line `wb_atomic.h` wrappers are what every threaded piece

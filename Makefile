@@ -263,9 +263,7 @@ ASAN_SO := $(shell $(CC) -print-file-name=libasan.so)
 HAVE_ASAN := $(if $(or $(wildcard $(ASAN_A)),$(wildcard $(ASAN_SO))),yes,no)
 
 SANFLAGS := -std=c11 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude
-SAN_BINS := build/san/wb_hive_test$(EXE) build/san/test_hive_model$(EXE) build/san/wb_tagheap_test$(EXE)             build/san/test_tagheap_model$(EXE) build/san/test_pool_model$(EXE) build/san/wb_budget_test$(EXE) \
-            build/san/wb_frame_test$(EXE) build/san/wb_atomic_test$(EXE) build/san/wb_tls_test$(EXE) \
-            build/san/wb_pool_test$(EXE) build/san/wb_threadheap_test$(EXE) build/san/spatial_hash$(EXE)
+SAN_BINS := build/san/wb_hive_test$(EXE) build/san/test_hive_model$(EXE) build/san/wb_tagheap_test$(EXE)             build/san/test_tagheap_model$(EXE) build/san/test_pool_model$(EXE) build/san/test_budget_model$(EXE)             build/san/test_frame_model$(EXE) build/san/test_atomic_model$(EXE) build/san/wb_budget_test$(EXE)             build/san/wb_frame_test$(EXE) build/san/wb_atomic_test$(EXE) build/san/wb_tls_test$(EXE)             build/san/wb_pool_test$(EXE) build/san/wb_threadheap_test$(EXE) build/san/spatial_hash$(EXE)
 
 ifeq ($(HAVE_ASAN),no)
 # A skip that looks like a pass is how "verified" becomes a lie, so this exits 2 and

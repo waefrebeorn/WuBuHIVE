@@ -274,6 +274,12 @@ owned `strdup`ed strings, which is precisely the `drop`-is-not-a-destructor haza
 things people get wrong". The leak was in the test, the lesson was in the library. It is enforced in CI on Linux/gcc and
 Linux/clang; where the runtime is missing the target refuses rather than reporting a clean run it did not have.
 
+The list of sanitized binaries is itself checked: `SAN_BINS` and the `build/san/...` rules must name the same set, and
+`tools/gates.sh` fails and names the offender when they do not. That guard exists because they diverged — the atomic,
+budget and frame model gates each grew a `build/san/` rule but were never added to `SAN_BINS`, so `make san` built the
+rules never and ran them never, which is a skip dressed as a pass. It now prints `san-coverage  N binaries (N listed /
+M rules)` on every run.
+
 **The check count is enforced, not asserted.** `tools/gates.sh` runs every counted gate, sums what each one reports, and
 fails when the total stops matching this README — so the number can only move when the code does. It is also what made
 the drift visible when validated handles landed and the claim still said 5254.
