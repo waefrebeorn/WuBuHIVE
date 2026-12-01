@@ -38,9 +38,16 @@ jobs:
           install: >-
             make
             mingw-w64-x86_64-gcc
-      - name: build + every gate (cmd as make's shell)
+      # One step, so build and assertion share a shell, a working directory and an
+      # environment. They did not, and the count step could not see what the build
+      # step produced; the listing makes that visible instead of implied.
+      - name: build, every gate, then the README's count
         shell: msys2 {0}
-        run: make check
-      - name: the README's check count is earned
-        shell: msys2 {0}
-        run: sh tools/gates.sh
+        run: |
+          set -e
+          pwd
+          make check
+          echo "--- build/ after make check:"
+          ls build | head -20
+          echo "--- count assertion:"
+          sh tools/gates.sh
