@@ -52,7 +52,9 @@ failed=0
 missing=0
 for g in $GATES; do
     bin="$BUILD/$(with_exe "$g")"
-    if [ ! -x "$bin" ]; then
+    if [ ! -f "$bin" ]; then
+        # -f, not -x: a .exe built by native gcc under cmd.exe does not carry the POSIX
+        # exec bit that MSYS2's test looks for, and it still runs.
         echo "gates: missing $bin (run make test first)" >&2
         missing=$((missing + 1))
         continue
@@ -72,7 +74,9 @@ done
 
 for g in $EXIT_GATES; do
     bin="$BUILD/$(with_exe "$g")"
-    if [ ! -x "$bin" ]; then
+    if [ ! -f "$bin" ]; then
+        # -f, not -x: a .exe built by native gcc under cmd.exe does not carry the POSIX
+        # exec bit that MSYS2's test looks for, and it still runs.
         echo "gates: missing $bin (run make test first)" >&2
         missing=$((missing + 1))
         continue
