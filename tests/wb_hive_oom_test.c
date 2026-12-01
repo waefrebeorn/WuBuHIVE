@@ -20,7 +20,7 @@
 #include <stdio.h>
 #include <string.h>
 
-extern long g_alloc_calls, g_fail_at, g_failures;
+extern long g_alloc_calls, g_fail_at, g_failures, g_outstanding;
 
 static int g_pass = 0, g_fail = 0;
 #define CHECK(cond, msg) do { if (cond) g_pass++; else { g_fail++; \
@@ -32,7 +32,8 @@ static int g_pass = 0, g_fail = 0;
 int main(void)
 {
     static void *live_set[ELEMS];
-    long completed = 0, injected = 0;
+    long completed = 0, injected = 0, leaks = 0;
+    long first_leak_k = -1;
     int bad_validate = 0, bad_live = 0, bad_emit = 0;
 
     for (long k = 1; k <= SWEEP; k++) {
@@ -41,6 +42,7 @@ int main(void)
         g_alloc_calls = 0;
         g_failures = 0;
         g_fail_at = k;
+        g_outstanding = 0;
 
         if (wb_hive_init_handles(&h, 24, 4, 16) != 0) {
             /* init itself may be the allocation that failed: the hive must be unusable but safe to clear */
@@ -85,6 +87,10 @@ int main(void)
         wb_hive_clear(&h);
         if (wb_hive_validate(&h) != 0) bad_validate++;
         else g_pass++;   /* one assertion per k: the hive is still consistent after the whole workload */
+        if (g_outstanding != 0) {
+            if (first_leak_k < 0) first_leak_k = k;
+            leaks++;
+        }
 
         if (g_failures == 0) completed++; else injected++;
     }
@@ -94,6 +100,8 @@ int main(void)
     CHECK(bad_validate == 0, "wb_hive_validate() passes after a failed allocation, at every k");
     CHECK(bad_live == 0, "live accounting matches the operations that succeeded, at every k");
     CHECK(bad_emit == 0, "no two live elements ever share an address, at every k");
+    if (leaks) printf("  first leaking k=%ld, %ld of %d leaking%c", first_leak_k, leaks, SWEEP, 10);
+    CHECK(leaks == 0, "clear() releases every allocation, at every k (no leak on any failure path)");
 
     /* A failure inside the freelist's growth must not corrupt the hive: the erased slot may be lost for
      * reuse (documented), but the append path must never write into it and validate must stay clean. */

@@ -14,6 +14,7 @@
 long g_alloc_calls;      /* every t_* call so far, reset by the harness */
 long g_fail_at;          /* fail when g_alloc_calls reaches this ordinal; 0 = never */
 long g_failures;         /* how many times a failure was actually injected */
+long g_outstanding;      /* successful allocations minus frees: nonzero after a teardown is a leak */
 
 static int should_fail(void)
 {
@@ -22,10 +23,32 @@ static int should_fail(void)
     return 0;
 }
 
-void *t_malloc(size_t n) { return should_fail() ? NULL : malloc(n); }
+void *t_malloc(size_t n)
+{
+    if (should_fail()) return NULL;
+    void *p = malloc(n);
+    if (p) g_outstanding++;
+    return p;
+}
 
-void *t_calloc(size_t n, size_t sz) { return should_fail() ? NULL : calloc(n, sz); }
+void *t_calloc(size_t n, size_t sz)
+{
+    if (should_fail()) return NULL;
+    void *p = calloc(n, sz);
+    if (p) g_outstanding++;
+    return p;
+}
 
-void *t_realloc(void *p, size_t n) { return should_fail() ? NULL : realloc(p, n); }
+void *t_realloc(void *p, size_t n)
+{
+    if (should_fail()) return NULL;
+    void *q = realloc(p, n);
+    if (q && !p) g_outstanding++;      /* realloc(NULL, n) is an allocation */
+    return q;
+}
 
-void t_free(void *p) { free(p); }
+void t_free(void *p)
+{
+    if (p) g_outstanding--;
+    free(p);
+}

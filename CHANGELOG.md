@@ -1,3 +1,14 @@
+## 2026-12-01 (the OOM gate found a real leak on its first CI run)
+
+- **Leak, fixed**: `wb_hive_block_new` had two failure guards. When `elems` or `skip` failed to allocate, the guard
+  freed those two and the block — but not the `gen` array it had already allocated successfully. LeakSanitizer
+  reported 12 blocks / 608 bytes on the first CI run of the new gate; the gate reproduces it deterministically at
+  `k=2`, on Windows, with no sanitizer. Replaced by **one** failure path that frees all three arrays (`free(NULL)` is
+  a no-op).
+- The gate now also counts outstanding allocations in the shim (`successful allocs - frees`) and asserts zero after
+  every teardown, so a leak on any failure path is caught on every platform, not only where ASan runs.
+- `test-hive-oom` is 415 checks; suite total **23158** (thirteen gates).
+
 ## 2026-12-01 (OOM: what happens when malloc says no)
 
 - **New gate `test-hive-oom` (414 checks)**. Every module here assumes the allocator returns; nothing tested what

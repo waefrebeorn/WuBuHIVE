@@ -18,8 +18,14 @@ static wb_hive_block *wb_hive_block_new(wb_hive *h) {
     b->elems = (unsigned char *)calloc(cap * h->elem_size, 1);
     b->skip  = (uint8_t *)calloc(cap, 1);
     b->gen   = h->want_gens ? (uint32_t *)calloc(cap, sizeof(uint32_t)) : NULL;
-    if (h->want_gens && !b->gen) { free(b->elems); free(b->skip); free(b); return NULL; }
-    if (!b->elems || !b->skip) { free(b->elems); free(b->skip); free(b); return NULL; }
+    /* One failure path for all three arrays. This used to be two: a guard for gen, then a guard for
+     * elems/skip that freed only elems and skip -- so a failure in elems or skip leaked the gen array
+     * it had just successfully allocated. LeakSanitizer found it (12 blocks, 608 bytes) and the OOM gate
+     * reproduces it deterministically at k=2. Free everything that was asked for; free(NULL) is a no-op. */
+    if (!b->elems || !b->skip || (h->want_gens && !b->gen)) {
+        free(b->elems); free(b->skip); free(b->gen); free(b);
+        return NULL;
+    }
     /* a fresh block has NO live slots: skip must be 1 (erased) everywhere,
      * otherwise foreach would visit never-written slots. */
     memset(b->skip, 1, cap);   /* the grown cap, not block_cap: the tail slots of a
