@@ -13,11 +13,11 @@ e->target = wb_hive_emit(&entities);   /* point at it forever; nothing ever move
 wb_hive_drop(&entities, e);            /* O(1): one skip byte + one freelist entry */
 ```
 
-C11, no dependencies, no global state. `make` builds it; `make test` runs **23289 adversarial checks**.
+C11, no dependencies, no global state. `make` builds it; `make test` runs **23598 adversarial checks**.
 
 ```sh
 git clone https://github.com/waefrebeorn/WuBuHIVE && cd WuBuHIVE
-make && make test                                    # 23289 checks, 0 failed
+make && make test                                    # 23598 checks, 0 failed
 make bench                                           # the numbers quoted below
 cp -r templates/starter ~/myproject && cd ~/myproject && make && ./starter
 ```
@@ -190,7 +190,7 @@ sh tools/gates.sh   # run the gates and assert the check count below is still tr
 thing on Linux with both gcc and clang.
 
 `make test` runs eleven gates: `test-hive`, `test-tagheap`, `test-budget`, `test-frame`, `test-atomic`, `test-tls`,
-`test-pool`, `test-threadheap` — **23289 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
+`test-pool`, `test-threadheap` — **23598 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
 boundaries, double-drop, unknown-pointer drop, freelist exhaustion and recycling, address stability across churn,
 destructor counts under `clear_with`, scrambled drop order, NULL callbacks, and `wb_hive_validate` catching a corrupted
 live count, an unsorted block index, and a short index (`-1`…`-6`).
@@ -277,6 +277,14 @@ Two jobs then shared one record, the linked queue lost entries, and `pending` ne
 `clear`), which is the only failure that keeps the append invariant intact. A deterministic regression for it lives in
 `test-hive-oom`: fail the freelist growth, attempt a drop, then emit and require the new element not to be the live one
 whose drop was refused.
+
+`test-tagheap-oom` covers the heap with no `free(ptr)`: a tag owns its bytes until `reset_tag`, so a failure must not
+lose the block a tag is already using, must keep the other tags' live bytes untouched, and must still release every
+buffer. Its accounting is exact (`used += bytes`, `peak` = max), so the gate compares `used`/`peak` per tag against a
+model at every `k`. Proven by three injections: forgetting a buffer in `free`, walking every block in `reset_tag`
+instead of only its own tag, and returning the block base from `alloc` — each turns it red. The second one was missed
+by the first draft of the gate (the per-tag counters are separate fields and stay put), so the gate now also requires
+that the next allocation for an untouched tag never lands on bytes that tag is still holding.
 
 `test-pool-oom` is the same treatment for the one component that owns threads, where an out-of-memory path can leak
 *or* hang: at every `k`, a pool that fails to start must leak nothing and leave no thread behind, every submit that

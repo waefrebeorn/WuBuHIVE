@@ -1,3 +1,15 @@
+## 2026-12-01 (tagheap: no free(ptr), so the failure paths differ)
+
+- **New gate `test-tagheap-oom` (309 checks)**. `wb_tagheap` owns memory by tag and releases it with `reset_tag`, so an
+  allocation failure must not lose the block a tag is already using, must not disturb other tags, and must not leak a
+  buffer. `used += bytes` and `peak = max` are exact, so the gate compares both per tag against a model at every `k`,
+  over a 300-ordinal sweep with 120 mixed allocations (tags 0-2, sizes 1-40, alignments 4-32).
+- **The first draft of the gate was too weak and an injection proved it**: making `reset_tag` walk every block instead
+  of only its own tag stayed green, because each tag's `used` is a separate field that survives its block being marked
+  free. The gate now also requires that the next allocation for an untouched tag never returns bytes that tag is still
+  holding. Two other injections (leak in `free`, `alloc` returning the block base) were caught as written.
+- Sanitizer coverage 18 binaries; suite total **23598 checks** (fifteen gates).
+
 ## 2026-12-01 (a 5% deadlock in the pool, root-caused to the hive's drop path)
 
 - **Symptom**: the new pool OOM gate hung ~5% of runs on Windows, and the clang CI leg sat in `tools/gates.sh` for 25+

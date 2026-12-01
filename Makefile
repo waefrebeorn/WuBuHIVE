@@ -93,7 +93,7 @@ LIB      := build/libwubuhive.a
 OBJ      := $(patsubst src/%.c,build/%.o,$(SRC) $(THREAD_SRC))
 
 GATES    := test-vendored test-examples test-hive test-hive-model test-tagheap test-tagheap-model test-budget test-frame test-atomic test-tls \
-            test-hive-oom test-pool-oom test-pool test-pool-model test-budget-model test-atomic-model \n            test-frame-model test-threadheap
+            test-hive-oom test-pool-oom test-tagheap-oom test-pool test-pool-model test-budget-model test-atomic-model \n            test-frame-model test-threadheap
 
 .PHONY: all test check check-all $(GATES) clean starter bench skipspike examples san compare_brain
 
@@ -217,6 +217,13 @@ build/test_pool_oom$(EXE): tests/wb_pool_oom_test.c tests/oom_pool.c tests/oom_s
 test-pool-oom: build/test_pool_oom$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
+# test-tagheap-oom: the tagged heap under allocation failure. No free(ptr) here -- a tag owns its bytes until
+# reset_tag -- so the failure paths must keep other tags' live bytes untouched while still releasing everything.
+build/test_tagheap_oom$(EXE): tests/wb_tagheap_oom_test.c tests/oom_tagheap.c tests/oom_shim.c | build
+	$(CC) $(CFLAGS) -Iinclude $(call WINPATHS,$^) -o $(call WINPATH,$@)
+test-tagheap-oom: build/test_tagheap_oom$(EXE)
+	$(RUN)$(call WINPATH,$<)
+
 # test-budget-model: budgets are arithmetic, so they are checkable against a model. 2000 mixed
 # charge/refund/reset ops on three budgets (unlimited, small, large) compared field by field.
 build/test_budget_model$(EXE): tests/wb_budget_model_test.c src/wb_budget.c | build
@@ -278,7 +285,7 @@ ASAN_SO := $(shell $(CC) -print-file-name=libasan.so)
 HAVE_ASAN := $(if $(or $(wildcard $(ASAN_A)),$(wildcard $(ASAN_SO))),yes,no)
 
 SANFLAGS := -std=c11 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude
-SAN_BINS := build/san/wb_hive_test$(EXE) build/san/test_hive_model$(EXE) build/san/wb_tagheap_test$(EXE)             build/san/test_tagheap_model$(EXE) build/san/test_pool_model$(EXE) build/san/test_budget_model$(EXE)             build/san/test_frame_model$(EXE) build/san/test_atomic_model$(EXE) build/san/wb_budget_test$(EXE)             build/san/wb_frame_test$(EXE) build/san/wb_atomic_test$(EXE) build/san/wb_tls_test$(EXE)             build/san/wb_pool_test$(EXE) build/san/wb_threadheap_test$(EXE) build/san/test_hive_oom$(EXE) build/san/test_pool_oom$(EXE) build/san/spatial_hash$(EXE)
+SAN_BINS := build/san/wb_hive_test$(EXE) build/san/test_hive_model$(EXE) build/san/wb_tagheap_test$(EXE)             build/san/test_tagheap_model$(EXE) build/san/test_pool_model$(EXE) build/san/test_budget_model$(EXE)             build/san/test_frame_model$(EXE) build/san/test_atomic_model$(EXE) build/san/wb_budget_test$(EXE)             build/san/wb_frame_test$(EXE) build/san/wb_atomic_test$(EXE) build/san/wb_tls_test$(EXE)             build/san/wb_pool_test$(EXE) build/san/wb_threadheap_test$(EXE) build/san/test_hive_oom$(EXE) build/san/test_pool_oom$(EXE) build/san/test_tagheap_oom$(EXE) build/san/spatial_hash$(EXE)
 
 ifeq ($(HAVE_ASAN),no)
 # A skip that looks like a pass is how "verified" becomes a lie, so this exits 2 and
@@ -325,6 +332,8 @@ build/san/test_hive_oom$(EXE): tests/wb_hive_oom_test.c tests/oom_hive.c tests/o
 	@$(CC) $(SANFLAGS) -o $@ $^
 build/san/test_pool_oom$(EXE): tests/wb_pool_oom_test.c tests/oom_pool.c tests/oom_shim.c | build/san
 	@$(CC) $(SANFLAGS) -pthread -o $@ $^
+build/san/test_tagheap_oom$(EXE): tests/wb_tagheap_oom_test.c tests/oom_tagheap.c tests/oom_shim.c | build/san
+	@$(CC) $(SANFLAGS) -o $@ $^
 build/san/wb_tls_test$(EXE):       tests/wb_tls_test.c       src/wb_tls.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^ $(PTHREAD)
 build/san/wb_pool_test$(EXE):      tests/wb_pool_test.c      src/wb_pool.c src/wb_hive.c | build/san
