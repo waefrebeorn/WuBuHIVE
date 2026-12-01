@@ -91,7 +91,7 @@ Headers are in `include/`, each self-contained and documented where it is declar
 | hive emit + drop, one slot recycled | **6.3 ns** (158 Mops/s) | `allocs=1, reuses=4999999` |
 | `malloc` + `free`, same cycle | 5.1 ns (198 Mops/s) | glibc fastbin — **malloc wins this one** |
 | hive emit, growing to 5 M live | 9.5 ns (105 Mops/s) | 19 532 blocks, no recycling |
-| iterate a full hive | **2.05 ns/elem** | contiguous arrays + skipfield holes |
+| iterate a full hive | **1.81 ns/elem** | whole-word fast path; `std::hive` measures 1.77 on a Xeon (Lemire) |
 | `wb_hive_drop`, random order, 1172 blocks | **70.8 ns** | was **1810 ns** before the sorted block index |
 | `wb_hive_drop_at` with a handle | 7.1 ns | no lookup at all |
 
@@ -100,6 +100,13 @@ one-slot LIFO too. The hive is not sold on that microbenchmark. It is sold on ne
 at 2 ns/element, and on erase that does not fragment. Where a workload drops in LIFO order the two are within noise;
 where it iterates, the hive is far ahead; where it needs stable pointers, `malloc` is the only alternative and it costs
 locality plus an allocator call per object.
+
+Iteration improved to 1.81 ns/element with a whole-word fast path: eight skip bytes are read at once, and an all-live
+word costs no per-slot branch. At 50 % holes it is 4.45 ns/live element — the boolean-skipfield penalty plflib's
+comparison predicts, and the reason `docs/USAGE.md` §8 records jump-counting as measured-but-not-yet-attempted.
+See that section for the prior art ([P0447](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p0447r19.html),
+[Lemire's std::hive benchmarks](https://lemire.me/blog/2026/08/02/how-fast-is-c26s-stdhive/),
+[plflib's skipfield comparison](https://www.plflib.org/skipfield_comparison.htm)) and what we deliberately did not copy.
 
 The random-drop row is the one that changed this week: `drop()` used to walk the block list to find the block that owns
 a bare pointer — 1810 ns/op at 1172 blocks, i.e. **257× slower than `drop_at`**. Blocks are now kept in an index sorted

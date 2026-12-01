@@ -135,5 +135,41 @@ int main(void) {
         free(v); wb_hive_clear(&h);
     }
 
+    /* 6. iteration with holes: the case a boolean skipfield is supposed to lose.
+     * A boolean field branches once per slot, so at 50% erased the branch
+     * mispredicts half the time (plflib's skipfield comparison). A jump-counting
+     * field stores the distance to the next live slot instead, so a run of holes
+     * is one addition. This measures which regime we are in. */
+    {
+        const long M = 1000000;
+        wb_hive h;
+        if (wb_hive_init(&h, sizeof(elem), 256) != 0) return 1;
+        void **v = (void **)malloc((size_t)M * sizeof(void *));
+        if (!v) return 1;
+        for (long i = 0; i < M; i++) v[i] = wb_hive_emit(&h);
+
+        unsigned long long r = 88172645463325252ull;
+        for (long i = 0; i < M / 2; i++) {          /* erase half, at scattered positions */
+            r ^= r << 13; r ^= r >> 7; r ^= r << 17;
+            wb_hive_drop(&h, v[r % (unsigned long long)M]);
+        }
+        /* now walk it: 50% of slots are holes */
+        size_t live = 0;
+        double t0 = now_s();
+        for (int rep = 0; rep < 10; rep++) {
+            live = 0;
+            for (wb_hive_block *b = h.head; b; b = b->next)
+                for (size_t s2 = 0; s2 < b->cap; s2++) {
+                    if (b->skip[s2]) continue;
+                    g_sink += ((elem *)(b->elems + s2 * h.elem_size))->id;
+                    live++;
+                }
+        }
+        double t1 = now_s();
+        printf("hive    iterate 50%%holes %5.2f ns/live elem  (%zu live of %ld)\n",
+               (t1 - t0) * 1e9 / (double)(live * 10), live, M);
+        free(v); wb_hive_clear(&h);
+    }
+
     return (int)(g_sink & 0);
 }

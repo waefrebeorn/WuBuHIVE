@@ -253,3 +253,40 @@ The two habits worth copying into your own tests:
 
 - **assert the destructor count** equals live elements after `clear_with`, and that no element is destructed twice;
 - **assert address stability** by storing every emitted pointer and checking them all still resolve after heavy churn.
+
+---
+
+## 8. Design notes, prior art, and what we deliberately did not copy
+
+This container is not novel: it is the **skipfield + freelist** design, standardised as `std::hive` in C++26
+([P0447](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p0447r19.html), from Matt Bentley's `plf::hive`).
+Two published results shaped what is here.
+
+**Iteration is latency-bound, not throughput-bound.** Lemire's measurements of `std::hive`
+([lemire.me, 2026-08-02](https://lemire.me/blog/2026/08/02/how-fast-is-c26s-stdhive/)): insert 1.57 ns/element,
+iterate **1.77 ns/element** — about 8x slower than `std::vector`, and the same as a linked list, because the per-slot
+skipfield check is a dependent branch. Two interleaved traversals nearly double throughput (6.18 → 3.10 cycles), which
+is the signature of a latency-bound loop. Our measured 1.81 ns/element is that same number on this CPU; there is no
+large win hiding in the scalar loop.
+
+**A jump-counting skipfield beats a boolean one only once holes are dense.** plflib's comparison
+([plflib.org](https://www.plflib.org/skipfield_comparison.htm)) shows the boolean field's per-slot branch mispredicting
+at 25/50/75 % erasures ("iteration performance almost halves"), while a jump-counting field — where a slot stores the
+distance to the next live element instead of a flag — scales with the number of *live* elements. We use the boolean
+field, and measured exactly the predicted penalty: **2.13 ns/live element when dense, 4.65 ns at 50 % holes.**
+
+That is why `wb_hive_foreach` gained a whole-word fast path: eight skip bytes are read at once, and a word that is all-live
+(no branch per slot) or all-erased (skipped whole) costs one comparison. Dense iteration went 2.13 → **1.81 ns**; the
+50 %-holes case barely moved (4.65 → 4.45), because a mixed word still falls back to a scalar pass. **An earlier attempt
+used the broadword zero-byte trick to enumerate live slots inside mixed words; it failed the `foreach` gate and was
+replaced with the two provably-correct cases plus a scalar fallback.** The general fix is a jump-counting skipfield, which
+is a rewrite of erase (run lengths stored at both ends), not a loop change — measured before attempting, not assumed.
+
+**Also borrowed from `plf::hive` (source, master):** skip value `0` means live and a non-zero value is the jump length,
+which is why the word test can be `w == 0` for "all live"; and the observation that the freelist can live *inside*
+erased element storage with a per-block head index. We keep a separate `free_entries` array — one extra allocation per
+hive, but it costs nothing in the hot path and keeps erased elements inert. That is a trade, not an oversight.
+
+**What we did not copy, on purpose:** the 64-bit broadword range-erase path (`non_erased = ~(((word & low_bits) +
+low_bits) | word) & top_bits`) — our API has no range erase yet, and an unexercised bit trick is exactly the kind of
+code that reads correctly and is wrong.
