@@ -13,11 +13,11 @@ e->target = wb_hive_emit(&entities);   /* point at it forever; nothing ever move
 wb_hive_drop(&entities, e);            /* O(1): one skip byte + one freelist entry */
 ```
 
-C11, no dependencies, no global state. `make` builds it; `make test` runs **5268 adversarial checks**.
+C11, no dependencies, no global state. `make` builds it; `make test` runs **5269 adversarial checks**.
 
 ```sh
 git clone https://github.com/waefrebeorn/WuBuHIVE && cd WuBuHIVE
-make && make test                                    # 5268 checks, 0 failed
+make && make test                                    # 5269 checks, 0 failed
 make bench                                           # the numbers quoted below
 cp -r templates/starter ~/myproject && cd ~/myproject && make && ./starter
 ```
@@ -190,7 +190,7 @@ sh tools/gates.sh   # run the gates and assert the check count below is still tr
 thing on Linux with both gcc and clang.
 
 `make test` runs eight gates: `test-hive`, `test-tagheap`, `test-budget`, `test-frame`, `test-atomic`, `test-tls`,
-`test-pool`, `test-threadheap` — **5268 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
+`test-pool`, `test-threadheap` — **5269 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
 boundaries, double-drop, unknown-pointer drop, freelist exhaustion and recycling, address stability across churn,
 destructor counts under `clear_with`, scrambled drop order, NULL callbacks, and `wb_hive_validate` catching a corrupted
 live count, an unsorted block index, and a short index (`-1`…`-5`).

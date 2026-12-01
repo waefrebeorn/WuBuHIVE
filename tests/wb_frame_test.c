@@ -35,6 +35,7 @@ int main(void) {
 
     /* ---- reset reuses the same addresses ---- */
     size_t used_before = wb_frame_used(&f);
+    CHECK(used_before > 0, "the frame reports what it holds before reset");
     wb_frame_reset(&f);
     CHECK(wb_frame_used(&f) == 0 && wb_frame_left(&f) == CAP, "reset empties the frame");
     void *q1 = wb_frame_alloc(&f, 1, 1);

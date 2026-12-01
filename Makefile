@@ -17,7 +17,10 @@
 # compiled. A build must not depend on which mkdir PATH happens to win.
 
 ifeq ($(OS),Windows_NT)
-  SHELL      := cmd.exe
+  # %COMSPEC% is the real interpreter. Plain `cmd.exe` can resolve to MSYS2's msys2.CMD
+  # wrapper in CI, and that wrapper reads a "/c" inside an argument (tools/check_vendored.c)
+  # as its own switch, truncating the command into "'heck_vendored.c' is not recognized".
+  SHELL      := $(if $(COMSPEC),$(COMSPEC),cmd.exe)
   EXE        := .exe
   MKBUILD    := if not exist build mkdir build
   MKSAN      := if not exist build\san mkdir build\san
@@ -30,6 +33,7 @@ ifeq ($(OS),Windows_NT)
   # cmd wants backslashes and no leading ./
   RUN        :=
   WINPATH     = $(subst /,\,$(1))
+  WINPATHS    = $(foreach p,$(1),$(call WINPATH,$(p)))
 else
   EXE        :=
   MKBUILD    := mkdir -p build
@@ -38,6 +42,7 @@ else
   PTHREAD    := -pthread
   RUN        := ./
   WINPATH     = $(1)
+  WINPATHS    = $(foreach p,$(1),$(call WINPATH,$(p)))
 endif
 
 # make's built-in CC default is `cc`, which does not exist on this box; set it
@@ -65,7 +70,7 @@ $(LIB): $(OBJ)
 	ar rcs $@ $^
 
 build/%.o: src/%.c | build
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -c $(call WINPATH,$<) -o $(call WINPATH,$@)
 
 build:
 	@$(MKBUILD)
@@ -83,49 +88,49 @@ check: test starter
 
 # test-hive: the substrate itself
 build/test_hive$(EXE): tests/wb_hive_test.c src/wb_hive.c | build
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(CFLAGS) $(call WINPATHS,$^) -o $(call WINPATH,$@)
 test-hive: build/test_hive$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
 # test-tagheap: tagged lifetimes, budgets, per-thread heaps
 build/test_tagheap$(EXE): tests/wb_tagheap_test.c src/wb_tagheap.c src/wb_hive.c src/wb_tls.c | build
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(CFLAGS) $(call WINPATHS,$^) -o $(call WINPATH,$@)
 test-tagheap: build/test_tagheap$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
 # test-budget: named byte budgets
 build/test_budget$(EXE): tests/wb_budget_test.c src/wb_budget.c | build
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(CFLAGS) $(call WINPATHS,$^) -o $(call WINPATH,$@)
 test-budget: build/test_budget$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
 # test-frame: the per-frame bump allocator
 build/test_frame$(EXE): tests/wb_frame_test.c src/wb_frame.c | build
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(CFLAGS) $(call WINPATHS,$^) -o $(call WINPATH,$@)
 test-frame: build/test_frame$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
 # test-atomic: memory-ordering wrappers
 build/test_atomic$(EXE): tests/wb_atomic_test.c | build
-	$(CC) $(CFLAGS) $(PTHREAD) $^ -o $@
+	$(CC) $(CFLAGS) $(PTHREAD) $(call WINPATHS,$^) -o $(call WINPATH,$@)
 test-atomic: build/test_atomic$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
 # test-tls: the portable thread-local slot
 build/test_tls$(EXE): tests/wb_tls_test.c src/wb_tls.c | build
-	$(CC) $(CFLAGS) $(PTHREAD) $^ -o $@
+	$(CC) $(CFLAGS) $(PTHREAD) $(call WINPATHS,$^) -o $(call WINPATH,$@)
 test-tls: build/test_tls$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
 # test-pool: worker pool on hive memory (threaded)
 build/test_pool$(EXE): tests/wb_pool_test.c src/wb_pool.c src/wb_hive.c | build
-	$(CC) $(CFLAGS) $(PTHREAD) $^ -o $@
+	$(CC) $(CFLAGS) $(PTHREAD) $(call WINPATHS,$^) -o $(call WINPATH,$@)
 test-pool: build/test_pool$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
 # test-threadheap: per-thread tag heaps (threaded)
 build/test_threadheap$(EXE): tests/wb_threadheap_test.c src/wb_tagheap.c src/wb_hive.c src/wb_tls.c | build
-	$(CC) $(CFLAGS) $(PTHREAD) $^ -o $@
+	$(CC) $(CFLAGS) $(PTHREAD) $(call WINPATHS,$^) -o $(call WINPATH,$@)
 test-threadheap: build/test_threadheap$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
@@ -133,32 +138,32 @@ clean:
 	@$(CLEAN)
 
 # The starter template is part of what ships: if it does not build, the docs are lying.
-starter: templates/starter/main.c src/wb_hive.c src/wb_frame.c | build
-	$(CC) $(CFLAGS) -o build/starter$(EXE) templates/starter/main.c src/wb_hive.c src/wb_frame.c
+starter: $(call WINPATH,templates/starter/main.c) $(call WINPATH,src/wb_hive.c) $(call WINPATH,src/wb_frame.c) | build
+	$(CC) $(CFLAGS) -o build/starter$(EXE) $(call WINPATH,templates/starter/main.c) $(call WINPATH,src/wb_hive.c) $(call WINPATH,src/wb_frame.c)
 
 # Numbers for the README. A benchmark nobody runs is a claim; this one is a target.
-bench: tools/bench.c src/wb_hive.c | build
-	$(CC) $(CFLAGS) -o build/bench$(EXE) tools/bench.c src/wb_hive.c
+bench: $(call WINPATH,tools/bench.c) $(call WINPATH,src/wb_hive.c) | build
+	$(CC) $(CFLAGS) -o build/bench$(EXE) $(call WINPATH,tools/bench.c) $(call WINPATH,src/wb_hive.c)
 
 # Spike: boolean vs jump-counting skipfield, to decide whether the eraser rewrite pays.
-skipspike: tools/skipspike.c | build
-	$(CC) $(CFLAGS) -O2 -o build/skipspike$(EXE) tools/skipspike.c
+skipspike: $(call WINPATH,tools/skipspike.c) | build
+	$(CC) $(CFLAGS) -O2 -o build/skipspike$(EXE) $(call WINPATH,tools/skipspike.c)
 
 # Examples are built AND run by the gate: an example that does not run is documentation.
 EXAMPLES := build/spatial_hash$(EXE)
 
 examples: $(EXAMPLES)
 
-build/spatial_hash$(EXE): examples/spatial_hash.c src/wb_hive.c | build
-	$(CC) $(CFLAGS) -o $@ examples/spatial_hash.c src/wb_hive.c
+build/spatial_hash$(EXE): $(call WINPATH,examples/spatial_hash.c) $(call WINPATH,src/wb_hive.c) | build
+	$(CC) $(CFLAGS) -o $@ $(call WINPATH,examples/spatial_hash.c) $(call WINPATH,src/wb_hive.c)
 
 # A consumer that vendors this module must hold byte-identical copies. Exit 77 (no
 # consumer on this machine) is a skip, not a pass: the tool prints SKIP and the gate does
 # not claim success; drift still fails. This used to be tools/check_vendored.sh -- it is
 # C now so the gate also runs under cmd.exe, where `sh` on PATH is not executable here.
 #   make test-vendored WUBU_HIVE_CONSUMERS="/path/a /path/b"
-build/check_vendored$(EXE): tools/check_vendored.c | build
-	$(CC) $(CFLAGS) $< -o $@
+build/check_vendored$(EXE): $(call WINPATH,tools/check_vendored.c) | build
+	$(CC) $(CFLAGS) $(call WINPATH,$<) -o $(call WINPATH,$@)
 test-vendored: build/check_vendored$(EXE)
 	$(RUN)$(call WINPATH,$<) --skip-ok
 
@@ -230,6 +235,6 @@ compare_brain:
 	@echo skip: no brain checkout at $(BRAIN) -- set BRAIN=/path/to/brain
 else
 compare_brain: tools/compare_brain.c src/wb_hive.c | build
-	$(CC) $(CFLAGS) -I$(BRAIN)/include -o build/compare_brain$(EXE) tools/compare_brain.c src/wb_hive.c $(BRAIN)/src/wubu_hive.c
+	$(CC) $(CFLAGS) -I$(call WINPATH,$(BRAIN)/include) -o build/compare_brain$(EXE) tools/compare_brain.c src/wb_hive.c $(call WINPATH,$(BRAIN)/src/wubu_hive.c)
 	$(RUN)$(call WINPATH,build/compare_brain$(EXE))
 endif
