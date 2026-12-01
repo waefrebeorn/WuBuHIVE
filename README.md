@@ -13,7 +13,7 @@ e->target = wb_hive_emit(&entities);   /* point at it forever; nothing ever move
 wb_hive_drop(&entities, e);            /* O(1): one skip byte + one freelist entry */
 ```
 
-C11, no dependencies, no global state. `make` builds it; `make test` runs **23598 adversarial checks**.
+C11, no dependencies, no global state. `make` builds it; `make test` runs **23613 adversarial checks**.
 
 ```sh
 git clone https://github.com/waefrebeorn/WuBuHIVE && cd WuBuHIVE
@@ -277,6 +277,19 @@ Two jobs then shared one record, the linked queue lost entries, and `pending` ne
 `clear`), which is the only failure that keeps the append invariant intact. A deterministic regression for it lives in
 `test-hive-oom`: fail the freelist growth, attempt a drop, then emit and require the new element not to be the live one
 whose drop was refused.
+
+`test-threadheap-life` proves the newest rule: a per-thread heap belongs to its thread and must not outlive it. It
+caught two bugs in one afternoon. Nothing released a thread heap at all, so a process that churns threads collected a
+2 MB block per thread for its life. Then, once release existed, the pool's worker exited through an early
+`return NULL` and skipped the teardown, so a destroyed pool still stranded one heap per worker. The gate holds twelve
+threads' heaps live at once (a barrier, not a hope) to prove they are distinct, compares each tag's accounting against
+a model built by the same loop that allocates, and counts through the hooks so "released" means the counter went back
+down.
+
+`test-threadheap-life` also forced the harness itself to be fixed: the allocation counters were plain `long`s that
+several threads incremented at once, so the same run reported 1, 2 and 27 outstanding allocations. They are atomics
+now, and the shim can dump every surviving allocation by size (`WB_OOM_DUMP=1`) instead of leaving a bare count to be
+guessed at.
 
 The policy those gates enforce — fail with `NULL`, reserve before mutate, refuse rather than corrupt, teardown always
 releases — is written down in [docs/ALLOCATION_FAILURE_POLICY.md](docs/ALLOCATION_FAILURE_POLICY.md), with the three

@@ -22,8 +22,8 @@ static wb_tagheap_tag *wb_tagheap_find_tag(wb_tagheap *h, uint32_t tag, int crea
 int wb_tagheap_init(wb_tagheap *h, size_t block_cap) {
     if (!h) return -1;
     memset(h, 0, sizeof(*h));
-    h->block_cap = block_cap ? block_cap : (2u << 20);
-    return wb_hive_init(&h->blocks, sizeof(wb_tagheap_block), 16);
+    h->block_cap = block_cap ? block_cap : (size_t)WB_TAGHEAP_BLOCK_BYTES;
+    return wb_hive_init(&h->blocks, sizeof(wb_tagheap_block), WB_TAGHEAP_REGISTRY_CAP);
 }
 
 void wb_tagheap_free(wb_tagheap *h) {
@@ -161,7 +161,7 @@ wb_tagheap *wb_tagheap_thread(void) {
     if (!h) {
         h = (wb_tagheap *)calloc(1, sizeof(*h));
         if (!h) return NULL;
-        if (wb_tagheap_init(h, 2u << 20) != 0) { free(h); return NULL; }
+        if (wb_tagheap_init(h, WB_TAGHEAP_BLOCK_BYTES) != 0) { free(h); return NULL; }
         wb_tls_set(slot, h);
     }
     return h;
@@ -170,6 +170,19 @@ wb_tagheap *wb_tagheap_thread(void) {
 void *wb_tagheap_thread_alloc(uint32_t tag, size_t bytes, size_t align) {
     wb_tagheap *h = wb_tagheap_thread();
     return h ? wb_tagheap_alloc(h, tag, bytes, align) : NULL;
+}
+
+/* Release the calling thread's heap, returning its buffers. Without this, a process that churns threads (a pool that is
+ * created and destroyed, a request per thread) accumulates one heap per thread for the life of the process. Call it
+ * from the thread itself, on the way out: every pointer obtained from this thread's heap becomes invalid. */
+void wb_tagheap_thread_free(void) {
+    wb_tls *slot = wb_tls_slot();
+    if (!slot) return;
+    wb_tagheap *h = (wb_tagheap *)wb_tls_get(slot);
+    if (!h) return;
+    wb_tagheap_free(h);
+    free(h);
+    wb_tls_set(slot, NULL);
 }
 
 void wb_tagheap_thread_reset(uint32_t tag) {

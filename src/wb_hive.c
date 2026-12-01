@@ -46,13 +46,13 @@ static int wb_hive_bidx_add(wb_hive *h, wb_hive_block *b) {
     /* Grow both indexes before inserting into either, so a partial insert (one index
      * updated, the other out of memory) cannot leave them disagreeing. */
     if (h->n_bidx == h->cap_bidx) {
-        size_t nc = h->cap_bidx ? h->cap_bidx * 2 : 8;
+        size_t nc = h->cap_bidx ? h->cap_bidx * 2u : (size_t)WB_HIVE_INITIAL_BIDX_CAP;
         wb_hive_block **nv = (wb_hive_block **)realloc(h->bidx, nc * sizeof(*nv));
         if (!nv) return -1;
         h->bidx = nv; h->cap_bidx = nc;
     }
     if (h->n_bidx_ptr == h->cap_bidx_ptr) {
-        size_t nc = h->cap_bidx_ptr ? h->cap_bidx_ptr * 2 : 8;
+        size_t nc = h->cap_bidx_ptr ? h->cap_bidx_ptr * 2u : (size_t)WB_HIVE_INITIAL_BIDX_CAP;
         wb_hive_block **nv = (wb_hive_block **)realloc(h->bidx_ptr, nc * sizeof(*nv));
         if (!nv) return -1;
         h->bidx_ptr = nv; h->cap_bidx_ptr = nc;
@@ -94,7 +94,7 @@ static void wb_hive_block_free(wb_hive_block *b) {
  * Callers must reserve before they mutate a slot, and refuse the drop if the reservation fails. */
 static int wb_hive_free_reserve(wb_hive *h) {
     if (h->n_free < h->free_cap) return 0;
-    size_t nc = h->free_cap ? h->free_cap * 2 : 16;
+    size_t nc = h->free_cap ? h->free_cap * 2u : (size_t)WB_HIVE_INITIAL_FREE_CAP;
     wb_hive_slot *nf = (wb_hive_slot *)realloc(h->free_entries, nc * sizeof(*nf));
     if (!nf) return -1;
     h->free_entries = nf;
@@ -120,7 +120,7 @@ int wb_hive_init(wb_hive *h, size_t elem_size, size_t block_cap) {
     if (!h || elem_size == 0) return -1;
     memset(h, 0, sizeof(*h));
     h->elem_size = elem_size;
-    h->block_cap = block_cap ? block_cap : 64;
+    h->block_cap = block_cap ? block_cap : (size_t)WB_HIVE_INITIAL_BLOCK_CAP;
     return 0;
 }
 int wb_hive_init_growing(wb_hive *h, size_t elem_size, size_t block_cap, size_t max_block_cap) {
@@ -318,18 +318,18 @@ size_t wb_hive_foreach(wb_hive *h, int (*fn)(void *elem, void *user), void *user
          * same early-stop contract. */
         size_t s = 0;
         const size_t cap = b->cap;
-        for (; s + 8 <= cap; s += 8) {
+        for (; s + WB_HIVE_LANES <= cap; s += WB_HIVE_LANES) {
             uint64_t w;
             memcpy(&w, b->skip + s, sizeof w);              /* 1 = erased, 0 = live */
             if (w == 0) {                                   /* all 8 live: no branch per slot */
-                for (size_t k = 0; k < 8; k++) {
+                for (size_t k = 0; k < WB_HIVE_LANES; k++) {
                     visited++;
                     if (fn(b->elems + (s + k) * h->elem_size, user)) return visited;
                 }
                 continue;
             }
             if (w == 0x0101010101010101ull) continue;        /* all 8 erased */
-            for (size_t k = 0; k < 8; k++) {                /* mixed: scalar, and honest about it */
+            for (size_t k = 0; k < WB_HIVE_LANES; k++) {                /* mixed: scalar, and honest about it */
                 if (b->skip[s + k]) continue;
                 visited++;
                 if (fn(b->elems + (s + k) * h->elem_size, user)) return visited;
@@ -362,33 +362,33 @@ int wb_hive_validate(const wb_hive *h) {
     for (const wb_hive_block *b = h->head; b; b = b->next) {
         size_t live = 0;
         for (size_t s = 0; s < b->cap; s++) if (b->skip[s] == 0) live++;
-        if (live != b->live) return -1;
+        if (live != b->live) return WB_HIVE_INVALID_LIVE;
         total += live;
     }
-    if (total != h->total_live) return -2;
+    if (total != h->total_live) return WB_HIVE_INVALID_TOTAL;
     for (size_t i = 0; i < h->n_free; i++) {
         const wb_hive_block *b = h->free_entries[i].block;
         size_t s = h->free_entries[i].slot;
-        if (!b || s >= b->cap || b->skip[s] != 1) return -3;
+        if (!b || s >= b->cap || b->skip[s] != 1) return WB_HIVE_INVALID_FREELIST;
     }
     /* the append path writes at index `live`; that is only safe when every
      * slot below `live` is live, i.e. when no hole is outstanding. */
     if (h->n_free == 0) {
         for (const wb_hive_block *b = h->head; b; b = b->next) {
             for (size_t s = 0; s < b->live; s++)
-                if (b->skip[s] != 0) return -4;
+                if (b->skip[s] != 0) return WB_HIVE_INVALID_SKIP;
         }
     }
         /* the sorted index is what drop() searches; if it is short or out of order
      * a live block becomes unreachable and its slots leak */
-    if (h->n_bidx != h->n_blocks) return -5;
+    if (h->n_bidx != h->n_blocks) return WB_HIVE_INVALID_BIDX;
     for (size_t z = 1; z < h->n_bidx; ++z)
-        if ((uintptr_t)h->bidx[z - 1]->elems > (uintptr_t)h->bidx[z]->elems) return -5;
+        if ((uintptr_t)h->bidx[z - 1]->elems > (uintptr_t)h->bidx[z]->elems) return WB_HIVE_INVALID_BIDX;
     /* handle_get answers "is this block still mine?" from the address-sorted index. If that
      * index is short, unsorted or duplicated, a live handle reads as stale and handle_drop
      * refuses to release a live element. */
-    if (h->n_bidx_ptr != h->n_blocks) return -6;
+    if (h->n_bidx_ptr != h->n_blocks) return WB_HIVE_INVALID_BIDX_PTR;
     for (size_t z = 1; z < h->n_bidx_ptr; ++z)
-        if ((uintptr_t)h->bidx_ptr[z - 1] >= (uintptr_t)h->bidx_ptr[z]) return -6;
+        if ((uintptr_t)h->bidx_ptr[z - 1] >= (uintptr_t)h->bidx_ptr[z]) return WB_HIVE_INVALID_BIDX_PTR;
     return 0;
 }

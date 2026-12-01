@@ -18,6 +18,8 @@ jobs:
         cc: [gcc, clang]
     steps:
       - uses: actions/checkout@v4
+      - name: the substrate is warning-clean (-Wconversion, -Wshadow, -Wcast-align, -Werror)
+        run: make CC=${{ matrix.cc }} strict
       - name: build + every gate
         run: make CC=${{ matrix.cc }} check
       - name: the README's check count is earned
@@ -46,6 +48,7 @@ jobs:
         run: |
           set -e
           pwd
+          make strict
           make check
           echo "--- build/ after make check:"
           ls build | head -20

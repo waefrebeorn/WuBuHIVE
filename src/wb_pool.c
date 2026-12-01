@@ -11,6 +11,7 @@
  */
 #include "wb_pool.h"
 #include "wb_hive.h"
+#include "wb_tagheap.h"
 
 #include <pthread.h>
 #include <stdint.h>
@@ -56,7 +57,9 @@ static void *wb_pool_worker(void *arg) {
         pthread_mutex_lock(&p->m);
         while (!p->shutdown && !p->head)
             pthread_cond_wait(&p->cv, &p->m);
-        if (p->shutdown && !p->head) { pthread_mutex_unlock(&p->m); return NULL; }
+        /* Break, do not return: the teardown below the loop (releasing this worker's per-thread heap) has to run on
+         * every exit path. Returning here skipped it, so a destroyed pool left one heap per worker allocated. */
+        if (p->shutdown && !p->head) { pthread_mutex_unlock(&p->m); break; }
         wb_pool_job *j = p->head;
         p->head = j->next;
         if (!p->head) p->tail = NULL;
@@ -75,6 +78,10 @@ static void *wb_pool_worker(void *arg) {
         else pthread_cond_signal(&p->cv);
         pthread_mutex_unlock(&p->m);
     }
+    /* The worker owns its per-thread heap; release it here, or every pool ever destroyed leaves one heap per worker
+     * behind for the life of the process. Jobs must not hand thread-heap pointers to other threads. */
+    wb_tagheap_thread_free();
+    return NULL;
 }
 
 wb_pool *wb_pool_new(int nthreads) {
@@ -83,7 +90,7 @@ wb_pool *wb_pool_new(int nthreads) {
     if (!p) return NULL;
     p->threads = (pthread_t *)calloc((size_t)nthreads, sizeof(pthread_t));
     if (!p->threads) { free(p); return NULL; }
-    if (wb_hive_init(&p->jobs, sizeof(wb_pool_job), 64) != 0) {
+    if (wb_hive_init(&p->jobs, sizeof(wb_pool_job), WB_POOL_JOBS_CAP) != 0) {
         free(p->threads); free(p); return NULL;
     }
     pthread_mutex_init(&p->m, NULL);

@@ -9,17 +9,66 @@
  * reproducible from the printed k alone.
  */
 #include <stddef.h>
+#include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 
-long g_alloc_calls;      /* every t_* call so far, reset by the harness */
-long g_fail_at;          /* fail when g_alloc_calls reaches this ordinal; 0 = never */
-long g_failures;         /* how many times a failure was actually injected */
-long g_outstanding;      /* successful allocations minus frees: nonzero after a teardown is a leak */
+/* Atomics, not plain longs: the pool and thread-heap gates call these hooks from several threads at once, and a
+ * racy counter made "outstanding" wander (the same run reported 1, 2 and 27) -- which the gate reported as a leak
+ * that was really its own arithmetic. */
+_Atomic long g_alloc_calls;      /* every t_* call so far, reset by the harness */
+_Atomic long g_fail_at;          /* fail when g_alloc_calls reaches this ordinal; 0 = never */
+_Atomic long g_failures;         /* how many times a failure was actually injected */
+_Atomic long g_outstanding;      /* successful allocations minus frees: nonzero after a teardown is a leak */
+
+/* Optional leak dump: with WB_OOM_DUMP=1 a gate can ask where the surviving allocations came from by size. A bare
+ * "outstanding=13" says nothing; "13 live: 4x128, 4x16, 4x56" points straight at a hive block that was never cleared. */
+#define WB_OOM_LIVE_MAX 16384
+static struct { void *p; size_t n; } g_live[WB_OOM_LIVE_MAX];
+static long g_live_n;
+static atomic_flag g_live_lock = ATOMIC_FLAG_INIT;
+
+static void live_note(void *p, size_t n) {
+    while (atomic_flag_test_and_set(&g_live_lock)) { }
+    if (g_live_n < WB_OOM_LIVE_MAX) { g_live[g_live_n].p = p; g_live[g_live_n].n = n; g_live_n++; }
+    atomic_flag_clear(&g_live_lock);
+}
+static long live_find(void *p) {
+    if (!p) return -1;
+    while (atomic_flag_test_and_set(&g_live_lock)) { }
+    long found = -1;
+    for (long i = 0; i < g_live_n; i++) if (g_live[i].p == p) { found = i; break; }
+    atomic_flag_clear(&g_live_lock);
+    return found;
+}
+static void live_remove_at(long idx) {
+    if (idx < 0) return;
+    while (atomic_flag_test_and_set(&g_live_lock)) { }
+    if (idx < g_live_n) { g_live[idx] = g_live[g_live_n - 1]; g_live_n--; }
+    atomic_flag_clear(&g_live_lock);
+}
+static void live_forget(void *p) {
+    if (!p) return;
+    while (atomic_flag_test_and_set(&g_live_lock)) { }
+    for (long i = 0; i < g_live_n; i++)
+        if (g_live[i].p == p) { g_live[i] = g_live[g_live_n - 1]; g_live_n--; break; }
+    atomic_flag_clear(&g_live_lock);
+}
+
+void wb_oom_dump_leaks(const char *where) {
+    const char *on = getenv("WB_OOM_DUMP");
+    if (!on || on[0] == '0') return;
+    fprintf(stderr, "[oom] %s: %ld live allocation(s)\n", where, g_live_n);
+    for (long i = 0; i < g_live_n; i++)
+        fprintf(stderr, "[oom]   %p  %zu bytes\n", g_live[i].p, g_live[i].n);
+    fflush(stderr);
+}
 
 static int should_fail(void)
 {
-    g_alloc_calls++;
-    if (g_fail_at > 0 && g_alloc_calls == g_fail_at) { g_failures++; return 1; }
+    long n  = atomic_fetch_add(&g_alloc_calls, 1) + 1;
+    long at = atomic_load(&g_fail_at);
+    if (at > 0 && n == at) { atomic_fetch_add(&g_failures, 1); return 1; }
     return 0;
 }
 
@@ -27,7 +76,7 @@ void *t_malloc(size_t n)
 {
     if (should_fail()) return NULL;
     void *p = malloc(n);
-    if (p) g_outstanding++;
+    if (p) { atomic_fetch_add(&g_outstanding, 1); live_note(p, n); }
     return p;
 }
 
@@ -35,20 +84,27 @@ void *t_calloc(size_t n, size_t sz)
 {
     if (should_fail()) return NULL;
     void *p = calloc(n, sz);
-    if (p) g_outstanding++;
+    if (p) { atomic_fetch_add(&g_outstanding, 1); live_note(p, n); }
     return p;
 }
 
 void *t_realloc(void *p, size_t n)
 {
     if (should_fail()) return NULL;
+    /* Find the old entry BEFORE realloc: afterwards the old pointer is dead, and comparing it is exactly the
+     * use-after-free this bookkeeping exists to catch. */
+    long idx = live_find(p);
     void *q = realloc(p, n);
-    if (q && !p) g_outstanding++;      /* realloc(NULL, n) is an allocation */
+    if (q) {
+        if (!p) atomic_fetch_add(&g_outstanding, 1);        /* realloc(NULL, n) is an allocation */
+        live_remove_at(idx);
+        live_note(q, n);
+    }
     return q;
 }
 
 void t_free(void *p)
 {
-    if (p) g_outstanding--;
+    if (p) { atomic_fetch_sub(&g_outstanding, 1); live_forget(p); }
     free(p);
 }

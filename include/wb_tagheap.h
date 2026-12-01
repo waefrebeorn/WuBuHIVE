@@ -22,6 +22,13 @@
 
 #define WB_TAGHEAP_MAX_TAGS 32
 
+/* Default capacity of one memory block. A tag holds its bytes until reset_tag, so this is the granularity at which a
+ * tag grows: small enough that many idle tags do not each pin megabytes, large enough that a streaming workload does
+ * not malloc per element. Overridable per heap via wb_tagheap_init. */
+#define WB_TAGHEAP_BLOCK_BYTES (2u << 20)
+/* Initial capacity of the block registry (hive elements). It grows as needed; this only sets the first allocation. */
+#define WB_TAGHEAP_REGISTRY_CAP 16u
+
 typedef struct wb_tagheap_block {
     unsigned char *base;
     size_t         cap, used;
@@ -66,5 +73,10 @@ int    wb_tagheap_over(const wb_tagheap *h, uint32_t tag);
 wb_tagheap *wb_tagheap_thread(void);
 void *wb_tagheap_thread_alloc(uint32_t tag, size_t bytes, size_t align);
 void  wb_tagheap_thread_reset(uint32_t tag);
+
+/* Release the calling thread's per-thread heap and clear its slot. Call from the thread itself on the way out:
+ * otherwise every thread that ever allocated leaves a heap behind for the life of the process. Every pointer
+ * obtained from that heap becomes invalid. */
+void  wb_tagheap_thread_free(void);
 
 #endif /* WB_TAGHEAP_H */

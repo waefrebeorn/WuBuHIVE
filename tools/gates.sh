@@ -54,10 +54,21 @@ else
     source="--expect"
 fi
 
+# The gate roster is not duplicated here: make owns it (COUNTED_GATES / EXIT_GATES), and these two calls expand it.
+# It used to be a third hand-maintained list, which is how a gate could be added to the Makefile and never counted.
+MAKE_BIN=${MAKE:-}
+if [ -z "$MAKE_BIN" ]; then
+    for c in mingw32-make make gmake; do
+        if command -v "$c" >/dev/null 2>&1; then MAKE_BIN=$c; break; fi
+    done
+fi
+[ -n "$MAKE_BIN" ] || { echo "gates: no make found (set MAKE)" >&2; exit 2; }
+
 # the counted gates: each prints "<n> checks, <m> failed"
-GATES="test_hive test_hive_model test_hive_oom test_pool_oom test_tagheap_oom test_tagheap test_tagheap_model test_pool_model test_budget_model test_atomic_model test_frame_model test_budget test_frame test_atomic test_tls test_pool test_threadheap"
+GATES=$("$MAKE_BIN" -s --no-print-directory print-gates 2>/dev/null | tr -d '' | tr '-' '_')
 # gates that only have to exit 0 (they assert internally and exit nonzero on failure)
-EXIT_GATES="spatial_hash check_vendored"
+EXIT_GATES=$("$MAKE_BIN" -s --no-print-directory print-exit-gates 2>/dev/null | tr -d '' | tr '-' '_')
+[ -n "$GATES" ] || { echo "gates: make print-gates returned nothing" >&2; exit 2; }
 
 total=0
 failed=0

@@ -27,6 +27,23 @@
 #ifndef WB_HIVE_H
 #define WB_HIVE_H
 
+/* Growth policy. These are the first capacities the arrays are allocated with and the default block size; the code
+ * used to spell them as 8 / 16 / 64 at each site, which made "how big does a hive start" unanswerable without reading
+ * three functions. */
+#define WB_HIVE_INITIAL_BLOCK_CAP 64u   /* slots per block when the caller passes 0 */
+#define WB_HIVE_INITIAL_BIDX_CAP  8u    /* block index entries */
+#define WB_HIVE_INITIAL_FREE_CAP  16u   /* freelist entries */
+#define WB_HIVE_LANES             8u    /* slots visited per inner-loop step in emit/clear */
+
+/* wb_hive_validate's negative codes. They are a public contract (callers print them), so they live here instead of as
+ * bare -3 / -4 / -5 literals in the implementation. */
+#define WB_HIVE_INVALID_LIVE     (-1)
+#define WB_HIVE_INVALID_TOTAL    (-2)
+#define WB_HIVE_INVALID_FREELIST (-3)
+#define WB_HIVE_INVALID_SKIP     (-4)
+#define WB_HIVE_INVALID_BIDX     (-5)
+#define WB_HIVE_INVALID_BIDX_PTR (-6)
+
 #include <stddef.h>
 #include <stdint.h>
 

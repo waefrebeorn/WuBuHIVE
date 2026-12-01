@@ -12,11 +12,12 @@
  */
 #include "wb_tagheap.h"
 
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
-extern long g_alloc_calls, g_fail_at, g_failures, g_outstanding;
+extern _Atomic long g_alloc_calls, g_fail_at, g_failures, g_outstanding;
 
 static int g_pass = 0, g_fail = 0;
 #define CHECK(cond, msg) do { if (cond) g_pass++; else { g_fail++; \

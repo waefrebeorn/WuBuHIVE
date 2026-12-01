@@ -88,14 +88,21 @@ LDLIBS  += -lm
 
 SRC      := src/wb_hive.c src/wb_tagheap.c src/wb_budget.c src/wb_frame.c src/wb_tls.c
 THREAD_SRC := src/wb_pool.c
+POOL_DEPS  := src/wb_pool.c src/wb_hive.c src/wb_tagheap.c src/wb_tls.c
 
 LIB      := build/libwubuhive.a
 OBJ      := $(patsubst src/%.c,build/%.o,$(SRC) $(THREAD_SRC))
 
-GATES    := test-vendored test-examples test-hive test-hive-model test-tagheap test-tagheap-model test-budget test-frame test-atomic test-tls \
-            test-hive-oom test-pool-oom test-tagheap-oom test-pool test-pool-model test-budget-model test-atomic-model \n            test-frame-model test-threadheap
+# The gate roster lives HERE and nowhere else: tools/gates.sh asks make for these two lists instead of keeping a
+# second copy that drifts. Dashes here, underscores in the binary names; gates.sh translates.
+COUNTED_GATES := test-hive test-hive-model test-tagheap test-tagheap-model test-budget test-frame test-atomic \
+                 test-tls test-hive-oom test-pool-oom test-tagheap-oom test-threadheap-life test-pool \
+                 test-pool-model test-budget-model test-atomic-model test-frame-model test-threadheap
+# Binaries that stand alone and assert internally: gates.sh runs these and only checks the exit status.
+EXIT_GATES    := spatial_hash check_vendored
+GATES    := $(COUNTED_GATES) test-vendored test-examples
 
-.PHONY: all test check check-all $(GATES) clean starter bench skipspike examples san compare_brain
+.PHONY: all test check check-all print-gates print-exit-gates $(GATES) clean starter bench skipspike examples san compare_brain
 
 all: $(LIB)
 
@@ -116,6 +123,20 @@ test: $(GATES)
 # template is what ships to users, so it has to compile too. Sanitizers are a separate
 # target because a toolchain without an ASan runtime (this box's MSYS2 gcc has no
 # libasan/libubsan) cannot run them at all -- see check-all and the probe below.
+# strict: the whole substrate must compile warning-free under the flags that actually find bugs, with -Werror so
+# the build fails instead of printing a warning nobody reads. -fsyntax-only compiles every source in one command,
+# which keeps this shell-free (the Windows build runs under cmd.exe).
+STRICT_WARN := -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wcast-align                -Wstrict-prototypes -Wmissing-prototypes -Werror
+strict:
+	$(CC) -std=c11 -fsyntax-only -Iinclude $(STRICT_WARN) $(wildcard src/*.c)
+	@echo "strict: src/*.c is warning-free under -Wconversion -Wshadow -Wcast-align -Wpedantic"
+
+
+print-gates:
+	@echo $(COUNTED_GATES)
+print-exit-gates:
+	@echo $(EXIT_GATES)
+
 check: test starter
 	@echo check: all gates green -- sanitizers are a separate target, see 'make san'
 
@@ -197,7 +218,7 @@ test-tls: build/test_tls$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
 # test-pool: worker pool on hive memory (threaded)
-build/test_pool$(EXE): tests/wb_pool_test.c src/wb_pool.c src/wb_hive.c | build
+build/test_pool$(EXE): tests/wb_pool_test.c $(POOL_DEPS) | build
 	$(CC) $(CFLAGS) $(PTHREAD) $(call WINPATHS,$^) -o $(call WINPATH,$@)
 test-pool: build/test_pool$(EXE)
 	$(RUN)$(call WINPATH,$<)
@@ -205,7 +226,7 @@ test-pool: build/test_pool$(EXE)
 # test-pool-model: the pool's contract is the partition, not the threading. Every element of
 # [0,n) exactly once, contiguous chunks, the same split at any thread count -- and the chunk
 # math must survive nslots near n (it used `long`, which is 32 bits on Windows).
-build/test_pool_model$(EXE): tests/wb_pool_model_test.c src/wb_pool.c src/wb_hive.c | build
+build/test_pool_model$(EXE): tests/wb_pool_model_test.c $(POOL_DEPS) | build
 	$(CC) $(CFLAGS) $(PTHREAD) $(call WINPATHS,$^) -o $(call WINPATH,$@)
 test-pool-model: build/test_pool_model$(EXE)
 	$(RUN)$(call WINPATH,$<)
@@ -215,6 +236,13 @@ test-pool-model: build/test_pool_model$(EXE)
 build/test_pool_oom$(EXE): tests/wb_pool_oom_test.c tests/oom_pool.c tests/oom_shim.c | build
 	$(CC) $(CFLAGS) -pthread -Iinclude $(call WINPATHS,$^) -o $(call WINPATH,$@)
 test-pool-oom: build/test_pool_oom$(EXE)
+	$(RUN)$(call WINPATH,$<)
+
+# test-threadheap-life: per-thread heaps must die with their threads, and a destroyed pool must not strand one heap
+# per worker. Counted through the allocation hooks, with every expectation derived from the same loop that allocates.
+build/test_threadheap_life$(EXE): tests/wb_threadheap_life_test.c tests/oom_threadheap.c tests/oom_shim.c | build
+	$(CC) $(CFLAGS) -pthread -Iinclude $(call WINPATHS,$^) -o $(call WINPATH,$@)
+test-threadheap-life: build/test_threadheap_life$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
 # test-tagheap-oom: the tagged heap under allocation failure. No free(ptr) here -- a tag owns its bytes until
@@ -285,7 +313,7 @@ ASAN_SO := $(shell $(CC) -print-file-name=libasan.so)
 HAVE_ASAN := $(if $(or $(wildcard $(ASAN_A)),$(wildcard $(ASAN_SO))),yes,no)
 
 SANFLAGS := -std=c11 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude
-SAN_BINS := build/san/wb_hive_test$(EXE) build/san/test_hive_model$(EXE) build/san/wb_tagheap_test$(EXE)             build/san/test_tagheap_model$(EXE) build/san/test_pool_model$(EXE) build/san/test_budget_model$(EXE)             build/san/test_frame_model$(EXE) build/san/test_atomic_model$(EXE) build/san/wb_budget_test$(EXE)             build/san/wb_frame_test$(EXE) build/san/wb_atomic_test$(EXE) build/san/wb_tls_test$(EXE)             build/san/wb_pool_test$(EXE) build/san/wb_threadheap_test$(EXE) build/san/test_hive_oom$(EXE) build/san/test_pool_oom$(EXE) build/san/test_tagheap_oom$(EXE) build/san/spatial_hash$(EXE)
+SAN_BINS := build/san/wb_hive_test$(EXE) build/san/test_hive_model$(EXE) build/san/wb_tagheap_test$(EXE)             build/san/test_tagheap_model$(EXE) build/san/test_pool_model$(EXE) build/san/test_budget_model$(EXE)             build/san/test_frame_model$(EXE) build/san/test_atomic_model$(EXE) build/san/wb_budget_test$(EXE)             build/san/wb_frame_test$(EXE) build/san/wb_atomic_test$(EXE) build/san/wb_tls_test$(EXE)             build/san/wb_pool_test$(EXE) build/san/wb_threadheap_test$(EXE) build/san/test_hive_oom$(EXE) build/san/test_pool_oom$(EXE) build/san/test_threadheap_life$(EXE) build/san/test_tagheap_oom$(EXE) build/san/spatial_hash$(EXE)
 
 ifeq ($(HAVE_ASAN),no)
 # A skip that looks like a pass is how "verified" becomes a lie, so this exits 2 and
@@ -336,12 +364,14 @@ build/san/test_tagheap_oom$(EXE): tests/wb_tagheap_oom_test.c tests/oom_tagheap.
 	@$(CC) $(SANFLAGS) -o $@ $^
 build/san/wb_tls_test$(EXE):       tests/wb_tls_test.c       src/wb_tls.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^ $(PTHREAD)
-build/san/wb_pool_test$(EXE):      tests/wb_pool_test.c      src/wb_pool.c src/wb_hive.c | build/san
+build/san/wb_pool_test$(EXE):      tests/wb_pool_test.c      $(POOL_DEPS) | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^ $(PTHREAD)
-build/san/test_pool_model$(EXE): tests/wb_pool_model_test.c src/wb_pool.c src/wb_hive.c | build/san
+build/san/test_pool_model$(EXE): tests/wb_pool_model_test.c $(POOL_DEPS) | build/san
 	@$(CC) $(SANFLAGS) $(PTHREAD) -o $@ $^
 build/san/wb_threadheap_test$(EXE): tests/wb_threadheap_test.c src/wb_tagheap.c src/wb_hive.c src/wb_tls.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^ $(PTHREAD)
+build/san/test_threadheap_life$(EXE): tests/wb_threadheap_life_test.c tests/oom_threadheap.c tests/oom_shim.c | build/san
+	@$(CC) $(SANFLAGS) $(PTHREAD) -o $@ $^
 build/san/spatial_hash$(EXE):      examples/spatial_hash.c   src/wb_hive.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^
 

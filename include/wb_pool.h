@@ -12,6 +12,10 @@
 #ifndef WB_POOL_H
 #define WB_POOL_H
 
+/* First capacity of the job queue (hive slots). It grows; this only sizes the first allocation, which is why it is a
+ * named constant and not a 64 in the constructor. */
+#define WB_POOL_JOBS_CAP 64u
+
 typedef void (*wb_pool_fn)(void *user);
 
 /* A map chunk: [start,end) of [0,n), writing its partial into slot `slot`. */

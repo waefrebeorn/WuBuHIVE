@@ -1,3 +1,27 @@
+## 2026-12-01 (thread heaps, and the hardcoded numbers that hid two bugs)
+
+- **Thread heaps now die with their threads** (`wb_tagheap_thread_free`), and the pool calls it from every worker exit.
+  Two bugs, one afternoon: nothing released a thread heap at all (2 MB per thread for the life of the process), and
+  the release, once added, was skipped because the worker exited through an early `return NULL` instead of falling
+  through to the teardown.
+- **The TLS singleton is retryable.** Both platforms latched a failed first allocation permanently: Windows returned
+  `TRUE` unconditionally from the `INIT_ONCE` callback, and `pthread_once` cannot re-run an initialiser. A single OOM
+  at the wrong moment disabled per-thread heaps for the rest of the process. Windows now returns success only when the
+  slot exists; POSIX uses an atomic fast path with a mutex around creation.
+- **The gate harness was not thread-safe.** `g_outstanding` was a plain `long` incremented by every worker, so the
+  same run reported 1, 2 and 27 live allocations and the gate called it a leak. The counters are atomics, and the
+  shim can now dump every survivor by size (`WB_OOM_DUMP=1`) — a count with no sizes is a guess.
+- **De-hardcoded, project-wide.** `WB_HIVE_INITIAL_{BLOCK,BIDX,FREE}_CAP`, `WB_HIVE_LANES`,
+  `WB_HIVE_INVALID_{LIVE,TOTAL,FREELIST,SKIP,BIDX,BIDX_PTR}`, `WB_POOL_JOBS_CAP`, `WB_TAGHEAP_BLOCK_BYTES`,
+  `WB_TAGHEAP_REGISTRY_CAP` replace the literals that were spelled out at each site (8 / 16 / 64 / 2<<20 and bare
+  -3..-6 return codes). The gate roster is no longer duplicated: `tools/gates.sh` asks `make print-gates`, so a gate
+  added to the Makefile can no longer be silently uncounted.
+- **`make strict`** compiles every source with `-Wconversion -Wsign-conversion -Wshadow -Wcast-align -Wpedantic
+  -Wstrict-prototypes -Wmissing-prototypes -Werror`; it is a CI step on all four legs.
+- **A literal `
+` in the Makefile's gate list** (an escaped newline pasted as text, not a line continuation) is gone.
+- New gate `test-threadheap-life` (15 checks). Suite total **23613**; sanitizer coverage 19 binaries.
+
 ## 2026-12-01 (tagheap: no free(ptr), so the failure paths differ)
 
 - **New gate `test-tagheap-oom` (309 checks)**. `wb_tagheap` owns memory by tag and releases it with `reset_tag`, so an
