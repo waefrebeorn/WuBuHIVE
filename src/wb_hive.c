@@ -17,6 +17,8 @@ static wb_hive_block *wb_hive_block_new(wb_hive *h) {
     }
     b->elems = (unsigned char *)calloc(cap * h->elem_size, 1);
     b->skip  = (uint8_t *)calloc(cap, 1);
+    b->gen   = h->want_gens ? (uint32_t *)calloc(cap, sizeof(uint32_t)) : NULL;
+    if (h->want_gens && !b->gen) { free(b->elems); free(b->skip); free(b); return NULL; }
     if (!b->elems || !b->skip) { free(b->elems); free(b->skip); free(b); return NULL; }
     /* a fresh block has NO live slots: skip must be 1 (erased) everywhere,
      * otherwise foreach would visit never-written slots. */
@@ -54,7 +56,7 @@ static int wb_hive_bidx_add(wb_hive *h, wb_hive_block *b) {
 
 static void wb_hive_block_free(wb_hive_block *b) {
     if (!b) return;
-    free(b->elems); free(b->skip); free(b);
+    free(b->elems); free(b->skip); free(b->gen); free(b);
 }
 
 static void wb_hive_free_push(wb_hive *h, wb_hive_block *b, size_t s) {
@@ -88,6 +90,65 @@ int wb_hive_init(wb_hive *h, size_t elem_size, size_t block_cap) {
 int wb_hive_init_growing(wb_hive *h, size_t elem_size, size_t block_cap, size_t max_block_cap) {
     if (wb_hive_init(h, elem_size, block_cap) != 0) return -1;
     h->max_block_cap = (max_block_cap > block_cap) ? max_block_cap : 0;
+    return 0;
+}
+
+int wb_hive_init_handles(wb_hive *h, size_t elem_size, size_t block_cap, size_t max_block_cap) {
+    if (wb_hive_init_growing(h, elem_size, block_cap, max_block_cap) != 0) return -1;
+    h->want_gens = 1;
+    return 0;
+}
+
+/* Find the block that owns a bare pointer, via the same sorted index drop() uses. */
+static wb_hive_block *find_block(wb_hive *h, const void *elem, size_t *slot_out) {
+    unsigned char *p = (unsigned char *)elem;
+    size_t lo = 0, hi = h->n_bidx;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if ((uintptr_t)h->bidx[mid]->elems <= (uintptr_t)p) lo = mid + 1; else hi = mid;
+    }
+    if (!lo) return NULL;
+    wb_hive_block *b = h->bidx[lo - 1];
+    if (p < b->elems || p >= b->elems + b->cap * h->elem_size) return NULL;
+    size_t s = (size_t)(p - b->elems);
+    if (s % h->elem_size) return NULL;                     /* not on a slot boundary */
+    if (slot_out) *slot_out = s / h->elem_size;
+    return b;
+}
+
+wb_hive_handle wb_hive_handle_of(wb_hive *h, void *elem) {
+    wb_hive_handle hh = { NULL, 0, 0 };
+    if (!h || !elem || !h->want_gens) return hh;
+    size_t slot = 0;
+    wb_hive_block *b = find_block(h, elem, &slot);
+    if (!b || b->skip[slot]) return hh;                    /* unknown or already dead */
+    hh.block = b; hh.slot = slot; hh.gen = b->gen[slot];
+    return hh;
+}
+
+/* Present in the index AND live AND same generation. The index check happens first so
+ * a handle to a cleared hive is rejected without touching freed memory. */
+static int handle_block_present(wb_hive *h, const wb_hive_block *b) {
+    size_t lo = 0, hi = h->n_bidx;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if ((uintptr_t)h->bidx[mid] < (uintptr_t)b) lo = mid + 1; else hi = mid;
+    }
+    return lo < h->n_bidx && h->bidx[lo] == b;
+}
+
+void *wb_hive_handle_get(wb_hive *h, wb_hive_handle hh) {
+    if (!h || !hh.block || !h->want_gens) return NULL;
+    if (!handle_block_present(h, hh.block)) return NULL;
+    if (hh.slot >= hh.block->cap) return NULL;
+    if (hh.block->skip[hh.slot]) return NULL;
+    if (!hh.block->gen || hh.block->gen[hh.slot] != hh.gen) return NULL;
+    return hh.block->elems + hh.slot * h->elem_size;
+}
+
+int wb_hive_handle_drop(wb_hive *h, wb_hive_handle hh) {
+    if (!wb_hive_handle_get(h, hh)) return -1;
+    wb_hive_drop_at(h, hh.block, hh.slot);
     return 0;
 }
 
@@ -162,6 +223,7 @@ void *wb_hive_emit(wb_hive *h) {
 void wb_hive_drop_at(wb_hive *h, wb_hive_block *b, size_t slot) {
     if (!h || !b || slot >= b->cap || b->skip[slot] != 0) return;
     b->skip[slot] = 1;
+    if (b->gen) b->gen[slot]++;          /* stale handles to this slot now fail */
     b->elems[slot * h->elem_size] = 0;   /* clear the first byte; contents are dead */
     b->live--;
     h->total_live--;

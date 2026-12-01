@@ -1,3 +1,11 @@
+## 2026-12-01 (latest)
+
+- **Handles**: `wb_hive_init_handles`, `wb_hive_handle_of`, `wb_hive_handle_get`, `wb_hive_handle_drop`. Generation
+  counters per slot make a stale reference detectable: dropped, dropped-and-recycled, or cleared. 4 bytes/slot, opt-in.
+  14 new checks (77 -> 91 in the hive suite), sanitizer-clean.
+- **Sanitizer gate** `make san`: all 9 binaries under ASan+UBSan; its first run found a leak in the suite itself.
+- **Block growth** `wb_hive_init_growing`: 19532 -> 615 blocks at 5M; random drop 67.8 -> 24.8 ns.
+
 ## 2026-12-01 (later)
 
 - **`examples/spatial_hash.c`** — the canonical justification as a runnable program: a 32x32 grid whose buckets hold raw

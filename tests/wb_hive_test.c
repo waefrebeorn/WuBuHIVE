@@ -203,6 +203,43 @@ int main(void) {
         wb_hive_clear(&ix);
     }
 
+    /* --- handles: stale references become detectable -------------------------
+     * Two failure modes a raw pointer cannot distinguish: the slot was dropped, and
+     * the slot was dropped and then handed to someone else. The generation counter
+     * makes both fail loudly instead of reading another tenant's bytes. */
+    {
+        wb_hive hh;
+        CHECK(wb_hive_init_handles(&hh, sizeof(payload), 4, 64) == 0, "handle hive init");
+        payload *a = (payload *)wb_hive_emit(&hh);
+        payload *b = (payload *)wb_hive_emit(&hh);
+        CHECK(a && b, "handle emits");
+        a->id = 111; b->id = 222;
+        wb_hive_handle ha = wb_hive_handle_of(&hh, a);
+        wb_hive_handle hb = wb_hive_handle_of(&hh, b);
+        CHECK(ha.block != NULL && hb.block != NULL, "handles resolve while live");
+        CHECK(wb_hive_handle_get(&hh, ha) == a, "a live handle returns its element");
+        CHECK(((payload *)wb_hive_handle_get(&hh, hb))->id == 222, "the other handle returns the other element");
+
+        /* mode 1: dropped */
+        CHECK(wb_hive_handle_drop(&hh, ha) == 0, "handle_drop drops a live element");
+        CHECK(wb_hive_handle_get(&hh, ha) == NULL, "a dropped element's handle is detected as stale");
+        CHECK(wb_hive_handle_drop(&hh, ha) == -1, "double handle_drop is refused");
+
+        /* mode 2: dropped, then the slot is reused by a different element */
+        payload *c = (payload *)wb_hive_emit(&hh);      /* reuses the freed slot */
+        CHECK(c == a, "the freed slot really was recycled (same address)");
+        c->id = 333;
+        CHECK(wb_hive_handle_get(&hh, ha) == NULL, "a recycled slot does not resurrect the old handle");
+        wb_hive_handle hc = wb_hive_handle_of(&hh, c);
+        CHECK(hc.gen != ha.gen, "the new tenant has a different generation");
+        CHECK(wb_hive_handle_get(&hh, hc) == c, "the new handle works");
+
+        /* a handle to a cleared hive must be rejected, not dereferenced */
+        wb_hive_clear(&hh);
+        CHECK(wb_hive_handle_get(&hh, hc) == NULL, "a handle to a cleared hive is rejected");
+        CHECK(wb_hive_validate(&hh) == 0, "handle hive validates");
+    }
+
     wb_hive_clear(&h);
     CHECK(wb_hive_empty(&h), "final clear");
 

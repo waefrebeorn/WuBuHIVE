@@ -131,6 +131,27 @@ on the erase path, because `drop`'s binary search scales with the block count. F
 library exists for — use `wb_hive_init_growing`. It stays opt-in because `wb_hive_init`'s fixed blocks are what every
 existing caller's capacity arithmetic assumes.
 
+### When a stable pointer is not enough: handles
+
+A stable address tells you the slot did not move. It cannot tell you the element is **still yours** — after a `drop`
+the slot may already belong to somebody else, and a raw pointer to it reads their bytes happily. Opt into generation
+counters and that becomes a detectable error:
+
+```c
+wb_hive_init_handles(&h, sizeof(ent), 256, 8192);   /* 4 bytes per slot */
+wb_hive_handle hd = wb_hive_handle_of(&h, e);       /* validated reference */
+ent *p = wb_hive_handle_get(&h, hd);                /* NULL once it is stale */
+```
+
+`handle_get` returns `NULL` when the slot was dropped, when it was dropped **and recycled by a different element**
+(the generation differs), and when the hive was cleared — the block index is checked first, so a stale handle is
+refused rather than dereferenced. Tested for all three in `make test-hive`, sanitizer-clean in `make san`.
+
+The cost is honest: 4 bytes per slot, which is why it is opt-in rather than default. One caveat kept in the header: if a
+hive is cleared and a *new* block happens to be allocated at the freed block's address, a handle into the old block can
+alias. That is why `wb_hive_handle_drop` re-validates instead of trusting the handle, and why handles are for catching
+lifetime bugs, not for replacing ownership.
+
 ## Documentation
 
 - **[`docs/USAGE.md`](docs/USAGE.md)** — the manual. The contract in full, the three mistakes everyone makes, recipes

@@ -33,6 +33,9 @@
 typedef struct wb_hive_block {
     unsigned char       *elems;   /* cap * elem_size, inline */
     uint8_t             *skip;    /* cap bytes: 1 = erased, 0 = live */
+    uint32_t            *gen;     /* NULL unless the hive was created with
+                                     wb_hive_init_handles; bumped on every drop so a
+                                     stale handle can be detected (slot-map style) */
     size_t               live, cap;
     struct wb_hive_block *next;
 } wb_hive_block;
@@ -42,10 +45,20 @@ typedef struct {
     size_t         slot;
 } wb_hive_slot;
 
+/* A validated reference. The block is not a user pointer: it is checked against the
+ * hive's block index on every get, so a handle to a cleared hive is rejected rather
+ * than dereferenced. gen catches the aliasing case -- same slot, different tenant. */
+typedef struct {
+    wb_hive_block *block;
+    size_t         slot;
+    uint32_t       gen;
+} wb_hive_handle;
+
 typedef struct {
     size_t       elem_size;
     size_t       block_cap;       /* capacity of the FIRST block (and of every
                                      block when max_block_cap == 0) */
+    int          want_gens;       /* 1 when handles are enabled */
     size_t       max_block_cap;   /* 0 = fixed-size blocks. Otherwise each new
                                      block doubles the previous one's capacity up
                                      to this ceiling, which is what std::hive does
@@ -79,6 +92,14 @@ int  wb_hive_init(wb_hive *h, size_t elem_size, size_t block_cap);
  * to wb_hive_init). Growth trades up to max_block_cap-1 unused slots of slack for
  * far fewer blocks; nothing about slot stability or erase changes. */
 int  wb_hive_init_growing(wb_hive *h, size_t elem_size, size_t block_cap, size_t max_block_cap);
+/* Handles: a generation counter per slot (4 bytes/slot) so a stale reference is
+ * DETECTED instead of silently reading another tenant's bytes. Off by default
+ * because it is a real memory cost; on when lifetime bugs are what you are chasing. */
+int  wb_hive_init_handles(wb_hive *h, size_t elem_size, size_t block_cap, size_t max_block_cap);
+
+wb_hive_handle wb_hive_handle_of(wb_hive *h, void *elem);          /* {NULL,0,0} if unknown */
+void          *wb_hive_handle_get(wb_hive *h, wb_hive_handle hh);  /* NULL if stale */
+int            wb_hive_handle_drop(wb_hive *h, wb_hive_handle hh); /* 0 dropped, -1 stale */
 void wb_hive_clear(wb_hive *h);
 
 /* Acquire a live element slot (contents undefined), or NULL when out of memory.
