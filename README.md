@@ -13,11 +13,11 @@ e->target = wb_hive_emit(&entities);   /* point at it forever; nothing ever move
 wb_hive_drop(&entities, e);            /* O(1): one skip byte + one freelist entry */
 ```
 
-C11, no dependencies, no global state. `make` builds it; `make test` runs **17666 adversarial checks**.
+C11, no dependencies, no global state. `make` builds it; `make test` runs **19695 adversarial checks**.
 
 ```sh
 git clone https://github.com/waefrebeorn/WuBuHIVE && cd WuBuHIVE
-make && make test                                    # 17666 checks, 0 failed
+make && make test                                    # 19695 checks, 0 failed
 make bench                                           # the numbers quoted below
 cp -r templates/starter ~/myproject && cd ~/myproject && make && ./starter
 ```
@@ -190,7 +190,7 @@ sh tools/gates.sh   # run the gates and assert the check count below is still tr
 thing on Linux with both gcc and clang.
 
 `make test` runs eleven gates: `test-hive`, `test-tagheap`, `test-budget`, `test-frame`, `test-atomic`, `test-tls`,
-`test-pool`, `test-threadheap` — **17666 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
+`test-pool`, `test-threadheap` — **19695 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
 boundaries, double-drop, unknown-pointer drop, freelist exhaustion and recycling, address stability across churn,
 destructor counts under `clear_with`, scrambled drop order, NULL callbacks, and `wb_hive_validate` catching a corrupted
 live count, an unsorted block index, and a short index (`-1`…`-6`).
@@ -203,6 +203,16 @@ registry record straight back with `used = 0` — with a 64-byte block, three li
 the same address and the first two were silently overwritten. Ownership now ends only at `reset_tag`. Proved by
 reintroducing the defect in a scratch copy: the gate reports 111 failures, all `a live allocation never overlaps
 another live one`.
+
+`test-budget-model` checks the module that turns "we are a bit over" into a red build. Every rule it holds is
+arithmetic, so it is compared against a reference model over a deterministic pseudo-random stream of 2000 mixed
+charge/refund/reset ops across three budgets (unlimited, small, large), field by field: `used`, `peak`, `over` and
+`ok` on all three after every op. Around that it pins the edges that have bitten allocators forever — a **refund
+larger than the charge clamps at zero** rather than wrapping to `SIZE_MAX`, which would make a budget permanently
+over and block every later frame; `peak` is history and survives `reset`; `over` is sticky inside an epoch and cleared
+by one; limit 0 is unlimited; unknown names and `NULL` sets are no-ops; the table refuses a 33rd declaration instead
+of overrunning. Proven by injection: removing the refund clamp, the over-clear, or the peak-keep each turns the gate
+red (the last also diverges from the model at op 5).
 
 `test-tagheap-model` drives the tag heap's arithmetic with a deterministic op stream (aligned sizes,
 `reset_tag`, budgets) and checks the invariant no hand-written case reaches: a full block must keep owning its live

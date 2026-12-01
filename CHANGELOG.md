@@ -1,3 +1,15 @@
+## 2026-12-01 (budgets: the rules everything else leans on, now modelled)
+
+- **New gate `test-budget-model` (2029 checks)**. `wb_budget` had 23 example-based checks; its rules are arithmetic,
+  so they are now compared against a reference model: 2000 deterministic pseudo-random charge/refund/reset ops across
+  three budgets (limit 0, 512, 2048), checking `used`, `peak`, `over` and `ok` on all three after every single op.
+  Edges pinned around it: over-refund clamps at zero (a wrap to `SIZE_MAX` would make a budget permanently over),
+  `peak` survives `reset`, `over` is sticky within an epoch and cleared by one, limit 0 is unlimited, unknown names
+  and `NULL` sets are safe no-ops, and a 33rd declaration is refused rather than overrunning the table.
+- **Proven by injection**: dropping the refund clamp fails 2 checks, dropping the over-clear in `reset` fails 2, and
+  zeroing `peak` on reset fails 2 *and* diverges from the model at op 5.
+- Suite total: **19695 checks** (eleven gates).
+
 ## 2026-12-01 (tagheap: block_cap is a default, not a ceiling; reset is an epoch)
 
 - **Oversized requests were refused by construction.** `wb_tagheap_block_new()` always malloc'd exactly

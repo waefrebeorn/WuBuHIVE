@@ -93,7 +93,7 @@ LIB      := build/libwubuhive.a
 OBJ      := $(patsubst src/%.c,build/%.o,$(SRC) $(THREAD_SRC))
 
 GATES    := test-vendored test-examples test-hive test-hive-model test-tagheap test-tagheap-model test-budget test-frame test-atomic test-tls \
-            test-pool test-pool-model test-threadheap
+            test-pool test-pool-model test-budget-model test-threadheap
 
 .PHONY: all test check check-all $(GATES) clean starter bench skipspike examples san compare_brain
 
@@ -185,6 +185,13 @@ build/test_pool_model$(EXE): tests/wb_pool_model_test.c src/wb_pool.c src/wb_hiv
 test-pool-model: build/test_pool_model$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
+# test-budget-model: budgets are arithmetic, so they are checkable against a model. 2000 mixed
+# charge/refund/reset ops on three budgets (unlimited, small, large) compared field by field.
+build/test_budget_model$(EXE): tests/wb_budget_model_test.c src/wb_budget.c | build
+	$(CC) $(CFLAGS) $(call WINPATHS,$^) -o $(call WINPATH,$@)
+test-budget-model: build/test_budget_model$(EXE)
+	$(RUN)$(call WINPATH,$<)
+
 # test-threadheap: per-thread tag heaps (threaded)
 build/test_threadheap$(EXE): tests/wb_threadheap_test.c src/wb_tagheap.c src/wb_hive.c src/wb_tls.c | build
 	$(CC) $(CFLAGS) $(PTHREAD) $(call WINPATHS,$^) -o $(call WINPATH,$@)
@@ -273,6 +280,8 @@ build/san/wb_tagheap_test$(EXE):   tests/wb_tagheap_test.c   src/wb_tagheap.c sr
 build/san/test_tagheap_model$(EXE): tests/wb_tagheap_model_test.c src/wb_tagheap.c src/wb_hive.c src/wb_tls.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^
 build/san/wb_budget_test$(EXE):    tests/wb_budget_test.c    src/wb_budget.c | build/san
+	@$(CC) $(SANFLAGS) -o $@ $^
+build/san/test_budget_model$(EXE): tests/wb_budget_model_test.c src/wb_budget.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^
 build/san/wb_frame_test$(EXE):     tests/wb_frame_test.c     src/wb_frame.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^
