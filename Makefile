@@ -93,7 +93,7 @@ LIB      := build/libwubuhive.a
 OBJ      := $(patsubst src/%.c,build/%.o,$(SRC) $(THREAD_SRC))
 
 GATES    := test-vendored test-examples test-hive test-hive-model test-tagheap test-tagheap-model test-budget test-frame test-atomic test-tls \
-            test-pool test-pool-model test-budget-model test-atomic-model test-frame-model test-threadheap
+            test-hive-oom test-pool test-pool-model test-budget-model test-atomic-model \n            test-frame-model test-threadheap
 
 .PHONY: all test check check-all $(GATES) clean starter bench skipspike examples san compare_brain
 
@@ -131,6 +131,14 @@ test-hive: build/test_hive$(EXE)
 build/test_hive_model$(EXE): tests/wb_hive_model_test.c src/wb_hive.c | build
 	$(CC) $(CFLAGS) $(call WINPATHS,$^) -o $(call WINPATH,$@)
 test-hive-model: build/test_hive_model$(EXE)
+	$(RUN)$(call WINPATH,$<)
+
+# test-hive-oom: one chosen allocation is made to fail, sweeping its ordinal across the workload. The hive
+# must stay consistent wherever the failure lands -- validate() clean, live accounting exact, no aliasing.
+# The module is compiled in tests/oom_hive.c with malloc renamed, so nothing else sees the hooks.
+build/test_hive_oom$(EXE): tests/wb_hive_oom_test.c tests/oom_hive.c tests/oom_shim.c | build
+	$(CC) $(CFLAGS) -Iinclude $(call WINPATHS,$^) -o $(call WINPATH,$@)
+test-hive-oom: build/test_hive_oom$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
 # test-tagheap: tagged lifetimes, budgets, per-thread heaps
@@ -263,7 +271,7 @@ ASAN_SO := $(shell $(CC) -print-file-name=libasan.so)
 HAVE_ASAN := $(if $(or $(wildcard $(ASAN_A)),$(wildcard $(ASAN_SO))),yes,no)
 
 SANFLAGS := -std=c11 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude
-SAN_BINS := build/san/wb_hive_test$(EXE) build/san/test_hive_model$(EXE) build/san/wb_tagheap_test$(EXE)             build/san/test_tagheap_model$(EXE) build/san/test_pool_model$(EXE) build/san/test_budget_model$(EXE)             build/san/test_frame_model$(EXE) build/san/test_atomic_model$(EXE) build/san/wb_budget_test$(EXE)             build/san/wb_frame_test$(EXE) build/san/wb_atomic_test$(EXE) build/san/wb_tls_test$(EXE)             build/san/wb_pool_test$(EXE) build/san/wb_threadheap_test$(EXE) build/san/spatial_hash$(EXE)
+SAN_BINS := build/san/wb_hive_test$(EXE) build/san/test_hive_model$(EXE) build/san/wb_tagheap_test$(EXE)             build/san/test_tagheap_model$(EXE) build/san/test_pool_model$(EXE) build/san/test_budget_model$(EXE)             build/san/test_frame_model$(EXE) build/san/test_atomic_model$(EXE) build/san/wb_budget_test$(EXE)             build/san/wb_frame_test$(EXE) build/san/wb_atomic_test$(EXE) build/san/wb_tls_test$(EXE)             build/san/wb_pool_test$(EXE) build/san/wb_threadheap_test$(EXE) build/san/test_hive_oom$(EXE) build/san/spatial_hash$(EXE)
 
 ifeq ($(HAVE_ASAN),no)
 # A skip that looks like a pass is how "verified" becomes a lie, so this exits 2 and
@@ -306,6 +314,8 @@ build/san/wb_atomic_test$(EXE):    tests/wb_atomic_test.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $<
 build/san/test_atomic_model$(EXE): tests/wb_atomic_model_test.c | build/san
 	@$(CC) $(SANFLAGS) -pthread -o $@ $^
+build/san/test_hive_oom$(EXE): tests/wb_hive_oom_test.c tests/oom_hive.c tests/oom_shim.c | build/san
+	@$(CC) $(SANFLAGS) -o $@ $^
 build/san/wb_tls_test$(EXE):       tests/wb_tls_test.c       src/wb_tls.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^ $(PTHREAD)
 build/san/wb_pool_test$(EXE):      tests/wb_pool_test.c      src/wb_pool.c src/wb_hive.c | build/san

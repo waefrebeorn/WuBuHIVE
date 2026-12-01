@@ -1,3 +1,17 @@
+## 2026-12-01 (OOM: what happens when malloc says no)
+
+- **New gate `test-hive-oom` (414 checks)**. Every module here assumes the allocator returns; nothing tested what
+  happens when it does not. The gate fails one chosen allocation by ordinal and sweeps the ordinal over 400 values, so
+  the failure lands in block creation, in a block-index growth and in the freelist's own growth. After each workload
+  the hive must validate, keep exact live accounting, and never return an address that is already live; a 40-element
+  phase then injects the freelist-growth failure specifically, drops everything, and requires the hive to still
+  allocate afterwards.
+- **Injection is local**: `tests/oom_alloc.h` renames malloc/calloc/realloc/free, and `tests/oom_hive.c` compiles
+  `wb_hive.c` + `wb_tls.c` in that one TU. No build flags, no linker `--wrap` (which produced a broken binary on this
+  PE toolchain), and the real module is untouched.
+- **Proven by injection**: making `wb_hive_bidx_add` swallow its `realloc` failure turns the gate red.
+- Sanitizer coverage now 16 binaries; suite total **23157 checks** (thirteen gates).
+
 ## 2026-12-01 (hive handles: the lifetime edges an op stream never reaches)
 
 - **`test-hive-model` +13 checks (6812)**. The randomised streams emit, drop and reuse, but they never call

@@ -13,11 +13,11 @@ e->target = wb_hive_emit(&entities);   /* point at it forever; nothing ever move
 wb_hive_drop(&entities, e);            /* O(1): one skip byte + one freelist entry */
 ```
 
-C11, no dependencies, no global state. `make` builds it; `make test` runs **22743 adversarial checks**.
+C11, no dependencies, no global state. `make` builds it; `make test` runs **23157 adversarial checks**.
 
 ```sh
 git clone https://github.com/waefrebeorn/WuBuHIVE && cd WuBuHIVE
-make && make test                                    # 22743 checks, 0 failed
+make && make test                                    # 23157 checks, 0 failed
 make bench                                           # the numbers quoted below
 cp -r templates/starter ~/myproject && cd ~/myproject && make && ./starter
 ```
@@ -190,7 +190,7 @@ sh tools/gates.sh   # run the gates and assert the check count below is still tr
 thing on Linux with both gcc and clang.
 
 `make test` runs eleven gates: `test-hive`, `test-tagheap`, `test-budget`, `test-frame`, `test-atomic`, `test-tls`,
-`test-pool`, `test-threadheap` — **22743 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
+`test-pool`, `test-threadheap` — **23157 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
 boundaries, double-drop, unknown-pointer drop, freelist exhaustion and recycling, address stability across churn,
 destructor counts under `clear_with`, scrambled drop order, NULL callbacks, and `wb_hive_validate` catching a corrupted
 live count, an unsorted block index, and a short index (`-1`…`-6`).
@@ -252,6 +252,16 @@ refused a record, `map()` returned at once — the rest of the partition was nev
 skipped so already-submitted chunks were still running, and the caller was free to free the buffers those workers
 were writing into. The hive grows, so this was **not reproducible under normal memory** and is a hazard, not a
 measured defect; `map()` now waits for a recycled record and always waits before returning, which removes the path.
+
+`test-hive-oom` is the gate for the assumption every module in the substrate makes and none of them tested:
+that **malloc returns**. A single chosen allocation is made to fail and the ordinal is swept across the whole
+workload (400 values of `k`, so the failure lands in block creation, in a block index growth, and in the freelist's
+own growth), and after every phase the hive must still satisfy `validate() == 0`, account for exactly the operations
+that succeeded, and never hand out an address that is already live. A failure in the freelist's growth may cost a
+reusable slot — that is documented — but it must not corrupt the hive. Because the injection has to rename the
+allocator inside the module under test and nowhere else, `tests/oom_hive.c` compiles `wb_hive.c` in a TU that
+includes `tests/oom_alloc.h`; the rest of the tree is untouched. Proven by injection: making `bidx_add` swallow its
+`realloc` failure (return success) turns the gate red.
 
 `test-hive-model` also pins the lifetime edges that an op stream will not produce on its own: a second
 `handle_drop` on the same handle is **stale** (-1), not a double free; the slot that comes back after a drop carries a
