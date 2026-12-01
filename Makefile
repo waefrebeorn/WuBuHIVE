@@ -17,24 +17,34 @@
 # compiled. A build must not depend on which mkdir PATH happens to win.
 
 ifeq ($(OS),Windows_NT)
-  # Bare `cmd.exe`, never the full %COMSPEC% path: make only adds its /c special-casing
-  # when SHELL is the plain name. Given a path, it invokes the interpreter sh-style and
-  # cmd just echoes the recipe (each one printing its banner) while make reports success.
-  # A bare name can resolve to MSYS2's msys2.CMD wrapper in CI, which reads a "/c" inside
-  # an argument as its own switch -- that is why every recipe path goes through WINPATH.
-  SHELL      := cmd.exe
   EXE        := .exe
-  MKBUILD    := if not exist build mkdir build
-  MKSAN      := if not exist build\san mkdir build\san
-  CLEAN      := if exist build rmdir /s /q build
-  # winpthreads on MinGW: this machine's Code Integrity policy blocks
-  # libwinpthread-1.dll, so threaded gates link winpthreads statically -- only
-  # -static removes the dependency (the static libpthread.a still imports it
-  # through emutls).
-  PTHREAD    := -static
-  # cmd wants backslashes and no leading ./
-  RUN        :=
-  WINPATH     = $(subst /,\,$(1))
+  # Which make is this? A Windows-native make (mingw32-make) has to be driven by cmd.exe:
+  # its default sh.exe can be the unusable bundle on PATH, and make only applies its /c
+  # special-casing when SHELL is the plain name. A POSIX make (MSYS2 / Cygwin, MAKE_HOST
+  # x86_64-pc-msys|cygwin) always invokes "SHELL -c", so handing it cmd.exe makes cmd print
+  # a banner, echo the recipe and exit 0 -- a green build that compiled nothing at all.
+  WIN_POSIX_MAKE := $(strip $(or $(findstring cygwin,$(MAKE_HOST)),$(findstring msys,$(MAKE_HOST))))
+  ifeq ($(WIN_POSIX_MAKE),)
+    SHELL      := cmd.exe
+    MKBUILD    := if not exist build mkdir build
+    MKSAN      := if not exist build\san mkdir build\san
+    CLEAN      := if exist build rmdir /s /q build
+    # winpthreads on MinGW: this machine's Code Integrity policy blocks
+    # libwinpthread-1.dll, so threaded gates link winpthreads statically -- only
+    # -static removes the dependency (the static libpthread.a still imports it
+    # through emutls).
+    PTHREAD    := -static
+    # cmd wants backslashes and no leading ./
+    RUN        :=
+    WINPATH     = $(subst /,\,$(1))
+  else
+    MKBUILD    := mkdir -p build
+    MKSAN      := mkdir -p build/san
+    CLEAN      := rm -rf build
+    PTHREAD    := -pthread
+    RUN        := ./
+    WINPATH     = $(1)
+  endif
   WINPATHS    = $(foreach p,$(1),$(call WINPATH,$(p)))
 else
   EXE        :=
