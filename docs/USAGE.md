@@ -269,7 +269,30 @@ skipfield check is a dependent branch. Two interleaved traversals nearly double 
 is the signature of a latency-bound loop. Our measured 1.81 ns/element is that same number on this CPU; there is no
 large win hiding in the scalar loop.
 
-**A jump-counting skipfield beats a boolean one only once holes are dense.** plflib's comparison
+**A jump-counting skipfield was measured on this machine and LOST.** `make skipspike` walks the same synthetic
+block with both mechanisms at every erase density (slots=2048, 200000 passes, function called through a volatile
+pointer so neither side can be hoisted):
+
+| erased | boolean | jump-counting | ratio |
+|---|---|---|---|
+| 0 % | 0.23 ns | 0.34 ns | boolean **1.5x faster** |
+| 25 % | 0.28 ns | 0.59 ns | boolean **2.1x** |
+| 50 % | 0.36 ns | 0.81 ns | boolean **2.3x** |
+| 75 % | 0.45 ns | 0.97 ns | boolean **2.2x** |
+| 90 % | 0.53 ns | 1.06 ns | boolean **2.0x** |
+
+Jump-counting loses at every density here, including the dense-holes regime the [plflib comparison](https://www.plflib.org/skipfield_comparison.htm)
+was written about (a 2016 Core 2 era result; branch predictors on a Raptor Lake P-core handle the boolean check, and
+jump-counting adds a serial `i += skip[i]` dependency chain that blocks the loop from running ahead). **So the eraser
+keeps the boolean skipfield: the rewrite was spiked, measured, and rejected — not deferred.** The 4.45 ns/live at 50 %
+holes in `make bench` is memory traffic over a million elements, not the skipfield branch, which is why the whole
+mechanism question is worth 0.1 ns there and not 4.
+
+Two lessons kept from this: an optimiser hoisted the first version of the spike out of its repeat loop and printed
+**0.00 ns** for the boolean scan — a spike that reports zero is broken, not fast; and a published comparison from a
+different microarchitecture does not transfer without re-measurement.
+
+**The older result that made jump-counting look right.** plflib's comparison
 ([plflib.org](https://www.plflib.org/skipfield_comparison.htm)) shows the boolean field's per-slot branch mispredicting
 at 25/50/75 % erasures ("iteration performance almost halves"), while a jump-counting field — where a slot stores the
 distance to the next live element instead of a flag — scales with the number of *live* elements. We use the boolean

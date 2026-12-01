@@ -112,3 +112,9 @@ bench: tools/bench.c src/wb_hive.c
 	$(CC) $(CFLAGS) -Iinclude -o build/bench tools/bench.c src/wb_hive.c
 
 .PHONY: bench
+
+# Spike: boolean vs jump-counting skipfield, to decide whether the eraser rewrite pays.
+skipspike: tools/skipspike.c
+	$(CC) $(CFLAGS) -O2 -o build/skipspike tools/skipspike.c
+
+.PHONY: skipspike
