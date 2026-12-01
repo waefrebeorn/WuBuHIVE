@@ -71,7 +71,7 @@ THREAD_SRC := src/wb_pool.c
 LIB      := build/libwubuhive.a
 OBJ      := $(patsubst src/%.c,build/%.o,$(SRC) $(THREAD_SRC))
 
-GATES    := test-vendored test-examples test-hive test-tagheap test-budget test-frame test-atomic test-tls \
+GATES    := test-vendored test-examples test-hive test-hive-model test-tagheap test-budget test-frame test-atomic test-tls \
             test-pool test-threadheap
 
 .PHONY: all test check check-all $(GATES) clean starter bench skipspike examples san compare_brain
@@ -102,6 +102,14 @@ check: test starter
 build/test_hive$(EXE): tests/wb_hive_test.c src/wb_hive.c | build
 	$(CC) $(CFLAGS) $(call WINPATHS,$^) -o $(call WINPATH,$@)
 test-hive: build/test_hive$(EXE)
+	$(RUN)$(call WINPATH,$<)
+
+# test-hive-model: the hive against a reference model that cannot be wrong. Deterministic
+# op streams (emit / drop / drop_at / double-drop / handle probes) over three block
+# configurations; every operation is cross-checked with the hive's own validator.
+build/test_hive_model$(EXE): tests/wb_hive_model_test.c src/wb_hive.c | build
+	$(CC) $(CFLAGS) $(call WINPATHS,$^) -o $(call WINPATH,$@)
+test-hive-model: build/test_hive_model$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
 # test-tagheap: tagged lifetimes, budgets, per-thread heaps
@@ -194,7 +202,7 @@ ASAN_SO := $(shell $(CC) -print-file-name=libasan.so)
 HAVE_ASAN := $(if $(or $(wildcard $(ASAN_A)),$(wildcard $(ASAN_SO))),yes,no)
 
 SANFLAGS := -std=c11 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude
-SAN_BINS := build/san/wb_hive_test$(EXE) build/san/wb_tagheap_test$(EXE) build/san/wb_budget_test$(EXE) \
+SAN_BINS := build/san/wb_hive_test$(EXE) build/san/test_hive_model$(EXE) build/san/wb_tagheap_test$(EXE) build/san/wb_budget_test$(EXE) \
             build/san/wb_frame_test$(EXE) build/san/wb_atomic_test$(EXE) build/san/wb_tls_test$(EXE) \
             build/san/wb_pool_test$(EXE) build/san/wb_threadheap_test$(EXE) build/san/spatial_hash$(EXE)
 
@@ -218,6 +226,8 @@ check-all: check san
 endif
 
 build/san/wb_hive_test$(EXE):      tests/wb_hive_test.c      src/wb_hive.c | build/san
+build/san/test_hive_model$(EXE): tests/wb_hive_model_test.c src/wb_hive.c | build/san
+	@$(CC) $(SANFLAGS) -o $@ $^
 	@$(CC) $(SANFLAGS) -o $@ $^
 build/san/wb_tagheap_test$(EXE):   tests/wb_tagheap_test.c   src/wb_tagheap.c src/wb_hive.c src/wb_tls.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^ $(PTHREAD)

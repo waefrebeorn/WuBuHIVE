@@ -84,6 +84,15 @@ typedef struct {
                                      unlucky drop O(log blocks) -- ~11 compares
                                      at a thousand blocks, one cache line each. */
     size_t         n_bidx, cap_bidx;
+    /* The same blocks sorted by the block struct's own address. This is a *different* key:
+     * malloc guarantees nothing about where a block lives relative to its element array, so
+     * a block-address lookup cannot be answered by the elems-sorted index -- searching that
+     * one by block address reports a live handle as stale whenever the two orders disagree,
+     * and handle_drop then refuses to release a live element (a leak that looks like a
+     * lifetime bug). handle_get must also be able to reject a block that clear() freed, so
+     * this search compares stored pointers and never dereferences the candidate. */
+    wb_hive_block **bidx_ptr;
+    size_t         n_bidx_ptr, cap_bidx_ptr;
 } wb_hive;
 
 /* elem_size must be > 0; block_cap is the fixed slots-per-block. */
@@ -140,6 +149,8 @@ int    wb_hive_empty(const wb_hive *h);
  *      freelist is empty (the append path's precondition)
  *   -5 the block index is not sorted, or has a different block count than the
  *      list (drop's binary search would then miss a live block)
+ *   -6 the block-address index disagrees with the block list, is unsorted, or
+ *      holds a duplicate (handle_get's staleness verdict would then be a lie)
  */
 int wb_hive_validate(const wb_hive *h);
 

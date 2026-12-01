@@ -2,12 +2,12 @@
 # gates.sh -- run every gate, add up the checks each one reports, and insist the
 # total is the number the README sells.
 #
-# The point is the last part. "5268 checks" in a README is a claim until something
+# The point is the last part. "N checks" in a README is a claim until something
 # fails when it stops being true; this is that something, so the count cannot drift
 # away from the code without a red build.
 #
 #   ./tools/gates.sh              # after `make test`; compares against README.md
-#   ./tools/gates.sh --expect 5268
+#   ./tools/gates.sh --expect N
 #   BUILD=build/san ./tools/gates.sh     # same sum, for the sanitizer binaries
 #
 # POSIX sh + sed: cmd has neither, so this runs where CI runs (and in git-bash),
@@ -34,7 +34,7 @@ elif [ $# -gt 0 ]; then
 fi
 
 if [ -z "$EXPECT" ]; then
-    # the README's headline claim, matched exactly: "**5268 adversarial checks**"
+    # the README's headline claim, matched exactly: "**N adversarial checks**"
     EXPECT=$(tr -d '\r' < README.md | grep -o '[0-9][0-9]* adversarial checks' | head -n 1 | cut -d' ' -f1)
     [ -n "${EXPECT:-}" ] || { echo "gates: no check count found in README.md" >&2; exit 2; }
     source="README.md"
@@ -43,7 +43,7 @@ else
 fi
 
 # the counted gates: each prints "<n> checks, <m> failed"
-GATES="test_hive test_tagheap test_budget test_frame test_atomic test_tls test_pool test_threadheap"
+GATES="test_hive test_hive_model test_tagheap test_budget test_frame test_atomic test_tls test_pool test_threadheap"
 # gates that only have to exit 0 (they assert internally and exit nonzero on failure)
 EXIT_GATES="spatial_hash check_vendored"
 

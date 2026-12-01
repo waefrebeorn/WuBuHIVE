@@ -37,11 +37,19 @@ static wb_hive_block *wb_hive_block_new(wb_hive *h) {
  * which is usually already sorted, so the insert is a memmove of 0 elements in
  * the common case. */
 static int wb_hive_bidx_add(wb_hive *h, wb_hive_block *b) {
+    /* Grow both indexes before inserting into either, so a partial insert (one index
+     * updated, the other out of memory) cannot leave them disagreeing. */
     if (h->n_bidx == h->cap_bidx) {
         size_t nc = h->cap_bidx ? h->cap_bidx * 2 : 8;
         wb_hive_block **nv = (wb_hive_block **)realloc(h->bidx, nc * sizeof(*nv));
         if (!nv) return -1;
         h->bidx = nv; h->cap_bidx = nc;
+    }
+    if (h->n_bidx_ptr == h->cap_bidx_ptr) {
+        size_t nc = h->cap_bidx_ptr ? h->cap_bidx_ptr * 2 : 8;
+        wb_hive_block **nv = (wb_hive_block **)realloc(h->bidx_ptr, nc * sizeof(*nv));
+        if (!nv) return -1;
+        h->bidx_ptr = nv; h->cap_bidx_ptr = nc;
     }
     size_t lo = 0, hi = h->n_bidx;
     while (lo < hi) {                       /* first position with elems > b->elems */
@@ -51,6 +59,16 @@ static int wb_hive_bidx_add(wb_hive *h, wb_hive_block *b) {
     memmove(&h->bidx[lo + 1], &h->bidx[lo], (h->n_bidx - lo) * sizeof(*h->bidx));
     h->bidx[lo] = b;
     h->n_bidx++;
+    /* The same block in the address-sorted index that handle_get searches. */
+    lo = 0; hi = h->n_bidx_ptr;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if ((uintptr_t)h->bidx_ptr[mid] < (uintptr_t)b) lo = mid + 1; else hi = mid;
+    }
+    memmove(&h->bidx_ptr[lo + 1], &h->bidx_ptr[lo],
+            (h->n_bidx_ptr - lo) * sizeof(*h->bidx_ptr));
+    h->bidx_ptr[lo] = b;
+    h->n_bidx_ptr++;
     return 0;
 }
 
@@ -129,12 +147,12 @@ wb_hive_handle wb_hive_handle_of(wb_hive *h, void *elem) {
 /* Present in the index AND live AND same generation. The index check happens first so
  * a handle to a cleared hive is rejected without touching freed memory. */
 static int handle_block_present(wb_hive *h, const wb_hive_block *b) {
-    size_t lo = 0, hi = h->n_bidx;
+    size_t lo = 0, hi = h->n_bidx_ptr;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
-        if ((uintptr_t)h->bidx[mid] < (uintptr_t)b) lo = mid + 1; else hi = mid;
+        if ((uintptr_t)h->bidx_ptr[mid] < (uintptr_t)b) lo = mid + 1; else hi = mid;
     }
-    return lo < h->n_bidx && h->bidx[lo] == b;
+    return lo < h->n_bidx_ptr && h->bidx_ptr[lo] == b;
 }
 
 void *wb_hive_handle_get(wb_hive *h, wb_hive_handle hh) {
@@ -159,6 +177,7 @@ void wb_hive_clear(wb_hive *h) {
     while (b) { wb_hive_block *nx = b->next; wb_hive_block_free(b); b = nx; }
     free(h->free_entries);
     free(h->bidx);
+    free(h->bidx_ptr);
     /* preserve the configuration (element size + block capacity): clear is a
      * content reset, not a de-initialisation. */
     size_t es = h->elem_size, bc = h->block_cap, mc = h->max_block_cap;
@@ -304,7 +323,14 @@ size_t wb_hive_foreach(wb_hive *h, int (*fn)(void *elem, void *user), void *user
 }
 
 size_t wb_hive_live(const wb_hive *h) { return h ? h->total_live : 0; }
-size_t wb_hive_capacity(const wb_hive *h) { return h ? h->n_blocks * h->block_cap : 0; }
+size_t wb_hive_capacity(const wb_hive *h) {
+    if (!h) return 0;
+    /* Sum the blocks. Geometric growth means they do not all share block_cap, and
+     * n_blocks * block_cap reported 16 slots for a hive holding 40 elements. */
+    size_t cap = 0;
+    for (const wb_hive_block *b = h->head; b; b = b->next) cap += b->cap;
+    return cap;
+}
 int    wb_hive_empty(const wb_hive *h) { return !h || h->total_live == 0; }
 
 int wb_hive_validate(const wb_hive *h) {
@@ -335,5 +361,11 @@ int wb_hive_validate(const wb_hive *h) {
     if (h->n_bidx != h->n_blocks) return -5;
     for (size_t z = 1; z < h->n_bidx; ++z)
         if ((uintptr_t)h->bidx[z - 1]->elems > (uintptr_t)h->bidx[z]->elems) return -5;
-return 0;
+    /* handle_get answers "is this block still mine?" from the address-sorted index. If that
+     * index is short, unsorted or duplicated, a live handle reads as stale and handle_drop
+     * refuses to release a live element. */
+    if (h->n_bidx_ptr != h->n_blocks) return -6;
+    for (size_t z = 1; z < h->n_bidx_ptr; ++z)
+        if ((uintptr_t)h->bidx_ptr[z - 1] >= (uintptr_t)h->bidx_ptr[z]) return -6;
+    return 0;
 }

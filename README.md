@@ -13,11 +13,11 @@ e->target = wb_hive_emit(&entities);   /* point at it forever; nothing ever move
 wb_hive_drop(&entities, e);            /* O(1): one skip byte + one freelist entry */
 ```
 
-C11, no dependencies, no global state. `make` builds it; `make test` runs **5269 adversarial checks**.
+C11, no dependencies, no global state. `make` builds it; `make test` runs **12068 adversarial checks**.
 
 ```sh
 git clone https://github.com/waefrebeorn/WuBuHIVE && cd WuBuHIVE
-make && make test                                    # 5269 checks, 0 failed
+make && make test                                    # 12068 checks, 0 failed
 make bench                                           # the numbers quoted below
 cp -r templates/starter ~/myproject && cd ~/myproject && make && ./starter
 ```
@@ -189,11 +189,21 @@ sh tools/gates.sh   # run the gates and assert the check count below is still tr
 **exits 2** instead of passing quietly — a skip that looks like a pass is how "verified" becomes a lie. CI runs the real
 thing on Linux with both gcc and clang.
 
-`make test` runs eight gates: `test-hive`, `test-tagheap`, `test-budget`, `test-frame`, `test-atomic`, `test-tls`,
-`test-pool`, `test-threadheap` — **5269 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
+`make test` runs nine gates: `test-hive`, `test-tagheap`, `test-budget`, `test-frame`, `test-atomic`, `test-tls`,
+`test-pool`, `test-threadheap` — **12068 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
 boundaries, double-drop, unknown-pointer drop, freelist exhaustion and recycling, address stability across churn,
 destructor counts under `clear_with`, scrambled drop order, NULL callbacks, and `wb_hive_validate` catching a corrupted
-live count, an unsorted block index, and a short index (`-1`…`-5`).
+live count, an unsorted block index, and a short index (`-1`…`-6`).
+
+`test-hive-model` is the one gate that does not trust this repository's idea of correct: it keeps a flat-array
+reference model beside the hive and replays deterministic pseudo-random op streams (emit, drop by pointer, drop by
+slot, deliberate double-drops, handle probes) over fixed, geometric-growth and handle-enabled configurations,
+cross-checking `wb_hive_validate`, the live count, capacity, `empty()`, and the live set seen through `foreach()`
+after every operation. It found two real defects on its first run: `wb_hive_capacity()` reported
+`n_blocks × block_cap` (16 slots for a hive holding 40, because geometrically grown blocks do not share the first
+block's capacity), and `wb_hive_handle_get()` binary-searched the *element*-sorted block index by *block* address, so
+a live handle could read as stale — and `handle_drop` would then refuse to release a live element. The address index
+is now its own sorted array, and `wb_hive_validate` returns `-6` if it ever disagrees with the block list.
 
 `make test-vendored` fails if a consumer that **vendors** this module holds a copy that has drifted (currently the WWW
 repo's `src/core/wb_hive.[ch]`, which is how the two silently diverged by 194 lines until it was noticed). It prints the

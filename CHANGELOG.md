@@ -1,3 +1,21 @@
+## 2026-12-01 (hive: two defects the differential gate found)
+
+- **`wb_hive_capacity()` was `n_blocks * block_cap`**, which is only true when every block is the same size. With
+  geometric growth it reported **16 slots for a hive holding 40 elements** (real capacity 60). It now sums the blocks.
+  Anything reserving from `capacity()` was under-reserving by a factor that grew with the block count.
+- **`wb_hive_handle_get()` searched the wrong index.** The block index is sorted by *element* address; the presence
+  test binary-searched it by *block struct* address. malloc gives no ordering relation between a block and its element
+  array, so a live handle could read as stale — and `wb_hive_handle_drop()` then returned -1, leaving a live element
+  that no handle could release. Blocks are now also kept in a second index sorted by their own address, searched by
+  stored pointers only (so a handle to a `clear()`ed hive is still rejected without dereferencing freed memory), and
+  `wb_hive_validate()` reports `-6` if that index disagrees with the block list.
+- **New gate `test-hive-model` (6799 checks).** A flat-array reference model beside the hive, driven by deterministic
+  pseudo-random op streams — emit, drop by pointer, drop by slot, deliberate double-drops, handle probes — over fixed,
+  geometric-growth and handle-enabled hives. It cross-checks `validate`, live count, capacity, `empty()` and the live
+  set through `foreach()` after every operation, and asserts that a reused slot rejects the previous tenant's handle
+  (same address, different generation). Both defects above were found by its first run, not by review.
+- Suite total: **12068 checks**.
+
 ## 2026-12-01 (build + gates)
 
 - **The build is portable, not POSIX-only.** Recipes are selected per platform: `cmd.exe` on `Windows_NT`, `sh`
