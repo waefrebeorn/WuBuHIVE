@@ -43,7 +43,7 @@ else
 fi
 
 # the counted gates: each prints "<n> checks, <m> failed"
-GATES="test_hive test_hive_model test_tagheap test_tagheap_model test_pool_model test_budget_model test_frame_model test_budget test_frame test_atomic test_tls test_pool test_threadheap"
+GATES="test_hive test_hive_model test_tagheap test_tagheap_model test_pool_model test_budget_model test_atomic_model test_frame_model test_budget test_frame test_atomic test_tls test_pool test_threadheap"
 # gates that only have to exit 0 (they assert internally and exit nonzero on failure)
 EXIT_GATES="spatial_hash check_vendored"
 

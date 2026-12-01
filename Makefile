@@ -93,7 +93,7 @@ LIB      := build/libwubuhive.a
 OBJ      := $(patsubst src/%.c,build/%.o,$(SRC) $(THREAD_SRC))
 
 GATES    := test-vendored test-examples test-hive test-hive-model test-tagheap test-tagheap-model test-budget test-frame test-atomic test-tls \
-            test-pool test-pool-model test-budget-model test-frame-model test-threadheap
+            test-pool test-pool-model test-budget-model test-atomic-model test-frame-model test-threadheap
 
 .PHONY: all test check check-all $(GATES) clean starter bench skipspike examples san compare_brain
 
@@ -151,6 +151,15 @@ test-tagheap-model: build/test_tagheap_model$(EXE)
 build/test_budget$(EXE): tests/wb_budget_test.c src/wb_budget.c | build
 	$(CC) $(CFLAGS) $(call WINPATHS,$^) -o $(call WINPATH,$@)
 test-budget: build/test_budget$(EXE)
+	$(RUN)$(call WINPATH,$<)
+
+# test-budget-model: the ordering contract, where it is load-bearing. Exact sums under 8-thread
+# contention over three rounds, the multiset of fetch_add previous values (a sum alone can be right
+# while two threads claim one predecessor), 400 release/acquire two-field hand-offs, and 1000
+# single-threaded ops against an arithmetic model.
+build/test_atomic_model$(EXE): tests/wb_atomic_model_test.c | build
+	$(CC) $(CFLAGS) -pthread $(call WINPATHS,$^) -o $(call WINPATH,$@)
+test-atomic-model: build/test_atomic_model$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
 # test-frame: the per-frame bump allocator
@@ -297,6 +306,8 @@ build/san/test_frame_model$(EXE): tests/wb_frame_model_test.c src/wb_frame.c | b
 	@$(CC) $(SANFLAGS) -o $@ $^
 build/san/wb_atomic_test$(EXE):    tests/wb_atomic_test.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $<
+build/san/test_atomic_model$(EXE): tests/wb_atomic_model_test.c | build/san
+	@$(CC) $(SANFLAGS) -pthread -o $@ $^
 build/san/wb_tls_test$(EXE):       tests/wb_tls_test.c       src/wb_tls.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^ $(PTHREAD)
 build/san/wb_pool_test$(EXE):      tests/wb_pool_test.c      src/wb_pool.c src/wb_hive.c | build/san

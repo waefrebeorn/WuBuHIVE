@@ -13,11 +13,11 @@ e->target = wb_hive_emit(&entities);   /* point at it forever; nothing ever move
 wb_hive_drop(&entities, e);            /* O(1): one skip byte + one freelist entry */
 ```
 
-C11, no dependencies, no global state. `make` builds it; `make test` runs **21721 adversarial checks**.
+C11, no dependencies, no global state. `make` builds it; `make test` runs **22730 adversarial checks**.
 
 ```sh
 git clone https://github.com/waefrebeorn/WuBuHIVE && cd WuBuHIVE
-make && make test                                    # 21721 checks, 0 failed
+make && make test                                    # 22730 checks, 0 failed
 make bench                                           # the numbers quoted below
 cp -r templates/starter ~/myproject && cd ~/myproject && make && ./starter
 ```
@@ -190,7 +190,7 @@ sh tools/gates.sh   # run the gates and assert the check count below is still tr
 thing on Linux with both gcc and clang.
 
 `make test` runs eleven gates: `test-hive`, `test-tagheap`, `test-budget`, `test-frame`, `test-atomic`, `test-tls`,
-`test-pool`, `test-threadheap` — **21721 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
+`test-pool`, `test-threadheap` — **22730 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
 boundaries, double-drop, unknown-pointer drop, freelist exhaustion and recycling, address stability across churn,
 destructor counts under `clear_with`, scrambled drop order, NULL callbacks, and `wb_hive_validate` catching a corrupted
 live count, an unsorted block index, and a short index (`-1`…`-6`).
@@ -203,6 +203,15 @@ registry record straight back with `used = 0` — with a 64-byte block, three li
 the same address and the first two were silently overwritten. Ownership now ends only at `reset_tag`. Proved by
 reintroducing the defect in a scratch copy: the gate reports 111 failures, all `a live allocation never overlaps
 another live one`.
+
+`test-atomic-model` checks the ordering contract that the pool and the per-thread heaps are built on, which no
+amount of single-threaded arithmetic can reach: **exact** sums under 8 threads × 100,000 relaxed increments, three
+rounds running; the **multiset of `fetch_add` previous values** (each predecessor claimed exactly once — a sum can be
+right while two threads claim the same value and another is never claimed); 400 release/acquire hand-offs carrying a
+two-field payload, verified by the consumer only after it acquires the flag; 200 sequential handbacks that must be
+exact; extremes (`INT_MIN`, `INT_MAX`) round-tripped; and 1000 single-threaded ops against an arithmetic model.
+Proven by injection: replacing the atomic add with a load/store pair (a lost-update race) fails the sum and both
+multiset checks.
 
 `test-frame-model` guards the bump allocator by invariant rather than example: on a deliberately **misaligned**
 buffer, every request must come back aligned to its asked-for power of two, inside the buffer, with

@@ -1,3 +1,15 @@
+## 2026-12-01 (atomics: the ordering contract, tested where it is load-bearing)
+
+- **New gate `test-atomic-model` (1009 checks)**. The seven-line `wb_atomic.h` wrappers are what every threaded piece
+  of the substrate stands on, and the existing gate had 8 checks. New coverage: exact totals under 8 threads ×
+  100,000 relaxed increments over three rounds; the multiset of `fetch_add` return values (each value in `[0, 800000)`
+  returned exactly once — a sum alone can be correct while two threads claim one predecessor); 400 release/acquire
+  hand-offs with a two-field payload verified only after the flag is acquired; 200 exact sequential handbacks;
+  `INT_MIN`/`INT_MAX` round trips; and 1000 single-threaded ops against an arithmetic model.
+- **Proven by injection**: replacing `fetch_add` with load + store (the classic lost-update race) fails the sum check
+  and both multiset checks.
+- Suite total: **22730 checks** (twelve gates).
+
 ## 2026-12-01 (frame: invariants per allocation, and the determinism claim exercised)
 
 - **New gate `test-frame-model` (2026 checks)**. `wb_frame` promises no per-object free, zero steady-state
