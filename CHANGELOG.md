@@ -1,6 +1,6 @@
 ## 2026-12-01 (frame: invariants per allocation, and the determinism claim exercised)
 
-- **New gate `test-frame-model` (677 checks)**. `wb_frame` promises no per-object free, zero steady-state
+- **New gate `test-frame-model` (2026 checks)**. `wb_frame` promises no per-object free, zero steady-state
   allocation, and identical addresses for identical request sequences; the first two are structural, the third is a
   claim and is now replayed directly (same sequence, reset, same pointers and same `used()`).
 - Every allocation is checked for what it must leave behind: alignment to the asked-for power of two **on a
@@ -10,7 +10,12 @@
 - **2000 random allocations** recheck alignment, bounds, accounting and inert refusal after every op.
 - **Proven by injection**: `f->used = f->used + bytes` (padding dropped) fails 3 checks, `bytes >= cap - off`
   (off-by-one at the boundary) fails 3, and forcing `align = 1` fails 3.
-- Suite total: **20372 checks** (eleven gates).
+- **The gate's own count was platform-dependent, and the claim caught it.** The first version added the number of
+  refused allocations to the check total; refusals depend on the buffer's address alignment, so clang measured 20373
+  against gcc's 20372 and CI failed on the claim mismatch — the right failure. The buffer is now `_Alignas(64)` with a
+  pinned offset and the count is one assertion per op plus a `CHECK(opchecked == 2000)`, so every platform reports the
+  same number.
+- Suite total: **21721 checks** (eleven gates).
 
 ## 2026-12-01 (budgets: the rules everything else leans on, now modelled)
 

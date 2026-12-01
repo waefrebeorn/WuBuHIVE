@@ -43,8 +43,9 @@ int main(void)
 {
     /* 1 KiB buffer, deliberately not aligned to anything: base+1 is where the frame starts, which
      * forces the allocator to pad for every alignment and is where a missing pad shows up. */
-    static unsigned char raw[1024 + 64];
-    unsigned char *buf = raw + 1;
+    static _Alignas(64) unsigned char raw[1024 + 64];
+    unsigned char *buf = raw + 1;   /* pinned offset (raw is 64-aligned), so the padding is the
+                                     * same on every platform and the check count cannot drift */
 
     wb_frame f;
     wb_frame_init(&f, buf, 1024);
@@ -146,12 +147,13 @@ int main(void)
         wb_frame r;
         wb_frame_init(&r, buf, 1024);
         int bad = 0;
-        long fails = 0;
+        int opchecked = 0;
         for (int op = 0; op < 2000; op++) {
             uint32_t kind = next_below(100);
             if (kind < 8) {                       /* reset now and then */
                 wb_frame_reset(&r);
                 if (wb_frame_used(&r) != 0 || wb_frame_left(&r) != 1024) bad = 1;
+                if (!bad) opchecked++;   /* a reset is an assertion too */
                 continue;
             }
             size_t bytes = 1 + next_below(kind < 70 ? 60 : 400);
@@ -159,8 +161,9 @@ int main(void)
             size_t before = wb_frame_used(&r);
             unsigned char *p = (unsigned char *)wb_frame_alloc(&r, bytes, align);
             if (!p) {
-                fails++;
                 if (wb_frame_used(&r) != before) bad = 1;     /* a refusal must be inert */
+                if (!bad) opchecked++;                        /* one assertion per op, always */
+                if (bad) { printf("FAIL: refusal not inert at op %d\n", op); break; }
                 continue;
             }
             if (((uintptr_t)p & (align - 1)) != 0) bad = 1;
@@ -168,9 +171,11 @@ int main(void)
             if (wb_frame_used(&r) != (size_t)(p - buf) + bytes) bad = 1;
             if (wb_frame_used(&r) + wb_frame_left(&r) != 1024) bad = 1;
             if (bad) { printf("FAIL: invariant broken at op %d\n", op); break; }
+            opchecked++;   /* every op is one assertion, whether it was served or refused */
         }
         CHECK(!bad, "2000 random allocations never break alignment, bounds or accounting");
-        g_pass += (int)fails;   /* each refusal is itself an assertion that it was inert */
+        CHECK(opchecked == 2000, "every one of the 2000 ops was checked, so the count cannot drift");
+        g_pass += opchecked;   /* 2000 op-level assertions: alignment, bounds, accounting, inertness */
     }
 
     printf("%d checks, %d failed\n", g_pass, g_fail);
