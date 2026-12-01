@@ -251,6 +251,45 @@ int main(void)
     run_config(1, 0x5eed0002ULL, 500);
     run_config(2, 0x5eed0003ULL, 400);
 
+        /* ---- lifetime edges the op streams will not produce on their own ---- */
+    {
+        wb_hive lh;
+        wb_hive_init_handles(&lh, 32, 4, 64);
+
+        void *a = wb_hive_emit(&lh);
+        wb_hive_handle ha = wb_hive_handle_of(&lh, a);
+        CHECK(ha.block != NULL, "handle_of returns a handle for a live element");
+        CHECK(wb_hive_handle_drop(&lh, ha) == 0, "the first handle_drop releases the element");
+        CHECK(wb_hive_handle_drop(&lh, ha) == -1, "a second handle_drop on the same handle is stale, not a double free");
+        CHECK(wb_hive_validate(&lh) == 0 && wb_hive_live(&lh) == 0, "the double drop left the freelist consistent");
+
+        void *b = wb_hive_emit(&lh);
+        wb_hive_handle hb = wb_hive_handle_of(&lh, b);
+        CHECK(b == a, "the dropped slot is the one that comes back");
+        CHECK(hb.gen != ha.gen, "and it comes back with a different generation, so old handles stay stale");
+        CHECK(wb_hive_handle_get(&lh, ha) == NULL, "the old handle reads as stale, not as the new tenant");
+
+        int foreign = 0;
+        wb_hive_handle bogus = wb_hive_handle_of(&lh, &foreign);
+        CHECK(bogus.block == NULL, "handle_of on a pointer the hive never emitted returns {NULL,0,0}");
+
+        wb_hive_drop_at(&lh, hb.block, hb.slot);
+        size_t after = wb_hive_live(&lh);
+        wb_hive_drop_at(&lh, hb.block, hb.slot);
+        CHECK(wb_hive_live(&lh) == after && wb_hive_validate(&lh) == 0,
+              "a double drop_at is inert: live is unchanged and the hive still validates");
+
+        /* a handle from before clear() must not survive it, whatever malloc does with the addresses */
+        void *c = wb_hive_emit(&lh);
+        wb_hive_handle hc = wb_hive_handle_of(&lh, c);
+        wb_hive_clear(&lh);
+        CHECK(wb_hive_live(&lh) == 0, "clear empties the hive");
+        CHECK(wb_hive_handle_get(&lh, hc) == NULL, "a handle taken before clear reads as stale afterwards");
+        CHECK(wb_hive_validate(&lh) == 0, "and the hive validates after clear");
+        wb_hive_clear(&lh);   /* clear twice: still consistent */
+        CHECK(wb_hive_validate(&lh) == 0, "a second clear is inert");
+    }
+
     printf("%d checks, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -13,11 +13,11 @@ e->target = wb_hive_emit(&entities);   /* point at it forever; nothing ever move
 wb_hive_drop(&entities, e);            /* O(1): one skip byte + one freelist entry */
 ```
 
-C11, no dependencies, no global state. `make` builds it; `make test` runs **22730 adversarial checks**.
+C11, no dependencies, no global state. `make` builds it; `make test` runs **22743 adversarial checks**.
 
 ```sh
 git clone https://github.com/waefrebeorn/WuBuHIVE && cd WuBuHIVE
-make && make test                                    # 22730 checks, 0 failed
+make && make test                                    # 22743 checks, 0 failed
 make bench                                           # the numbers quoted below
 cp -r templates/starter ~/myproject && cd ~/myproject && make && ./starter
 ```
@@ -190,7 +190,7 @@ sh tools/gates.sh   # run the gates and assert the check count below is still tr
 thing on Linux with both gcc and clang.
 
 `make test` runs eleven gates: `test-hive`, `test-tagheap`, `test-budget`, `test-frame`, `test-atomic`, `test-tls`,
-`test-pool`, `test-threadheap` — **22730 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
+`test-pool`, `test-threadheap` — **22743 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
 boundaries, double-drop, unknown-pointer drop, freelist exhaustion and recycling, address stability across churn,
 destructor counts under `clear_with`, scrambled drop order, NULL callbacks, and `wb_hive_validate` catching a corrupted
 live count, an unsorted block index, and a short index (`-1`…`-6`).
@@ -252,6 +252,12 @@ refused a record, `map()` returned at once — the rest of the partition was nev
 skipped so already-submitted chunks were still running, and the caller was free to free the buffers those workers
 were writing into. The hive grows, so this was **not reproducible under normal memory** and is a hazard, not a
 measured defect; `map()` now waits for a recycled record and always waits before returning, which removes the path.
+
+`test-hive-model` also pins the lifetime edges that an op stream will not produce on its own: a second
+`handle_drop` on the same handle is **stale** (-1), not a double free; the slot that comes back after a drop carries a
+**different generation**, so the old handle reads as stale rather than as the new tenant; `handle_of` on a pointer the
+hive never emitted returns `{NULL,0,0}`; `drop_at` twice is inert; and a handle taken before `clear()` reads as stale
+afterwards, twice over.
 
 `test-hive-model` is the one gate that does not trust this repository's idea of correct: it keeps a flat-array
 reference model beside the hive and replays deterministic pseudo-random op streams (emit, drop by pointer, drop by

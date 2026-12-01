@@ -1,3 +1,16 @@
+## 2026-12-01 (hive handles: the lifetime edges an op stream never reaches)
+
+- **`test-hive-model` +13 checks (6812)**. The randomised streams emit, drop and reuse, but they never call
+  `handle_drop` twice, never `drop_at` a free slot, never hand `handle_of` a foreign pointer, and never take a handle
+  across `clear()`. Those are the edges where a handle system is usually wrong, so they are now asserted: the second
+  drop is **stale (-1)**, not a double free; a reused slot comes back with a **different generation**; `handle_of` on a
+  foreign pointer returns `{NULL,0,0}`; a double `drop_at` is inert and still validates; and a handle from before
+  `clear()` reads as stale afterwards, with a second `clear()` inert.
+- **Checked before claiming**: a probe tried 100,000 clear/re-emit cycles for the case where malloc reuses both the
+  block struct and its element array, which would let a gen-0 handle alias a fresh tenant. It never happened here, so
+  the header's "gen catches aliasing" claim stands as documented rather than being quietly restated as proven.
+- Suite total: **22743 checks** (twelve gates).
+
 ## 2026-12-01 (sanitizers: a rule that is never run is a skip dressed as a pass)
 
 - **Found by inspection, not by a failure**: the atomic, budget and frame model gates each had a `build/san/...` rule
