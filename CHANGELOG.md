@@ -1,3 +1,17 @@
+## 2026-12-01 (frame: invariants per allocation, and the determinism claim exercised)
+
+- **New gate `test-frame-model` (677 checks)**. `wb_frame` promises no per-object free, zero steady-state
+  allocation, and identical addresses for identical request sequences; the first two are structural, the third is a
+  claim and is now replayed directly (same sequence, reset, same pointers and same `used()`).
+- Every allocation is checked for what it must leave behind: alignment to the asked-for power of two **on a
+  deliberately misaligned buffer** (`raw + 1`), containment in the buffer, `used == (ptr - base) + bytes` (padding
+  counted, not just bytes), `used + left == cap`, refusal inertness, pairwise disjointness, a perfectly-sized final
+  allocation that must fit, and one byte past a full frame that must not.
+- **2000 random allocations** recheck alignment, bounds, accounting and inert refusal after every op.
+- **Proven by injection**: `f->used = f->used + bytes` (padding dropped) fails 3 checks, `bytes >= cap - off`
+  (off-by-one at the boundary) fails 3, and forcing `align = 1` fails 3.
+- Suite total: **20372 checks** (eleven gates).
+
 ## 2026-12-01 (budgets: the rules everything else leans on, now modelled)
 
 - **New gate `test-budget-model` (2029 checks)**. `wb_budget` had 23 example-based checks; its rules are arithmetic,

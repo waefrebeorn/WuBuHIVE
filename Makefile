@@ -93,7 +93,7 @@ LIB      := build/libwubuhive.a
 OBJ      := $(patsubst src/%.c,build/%.o,$(SRC) $(THREAD_SRC))
 
 GATES    := test-vendored test-examples test-hive test-hive-model test-tagheap test-tagheap-model test-budget test-frame test-atomic test-tls \
-            test-pool test-pool-model test-budget-model test-threadheap
+            test-pool test-pool-model test-budget-model test-frame-model test-threadheap
 
 .PHONY: all test check check-all $(GATES) clean starter bench skipspike examples san compare_brain
 
@@ -157,6 +157,14 @@ test-budget: build/test_budget$(EXE)
 build/test_frame$(EXE): tests/wb_frame_test.c src/wb_frame.c | build
 	$(CC) $(CFLAGS) $(call WINPATHS,$^) -o $(call WINPATH,$@)
 test-frame: build/test_frame$(EXE)
+	$(RUN)$(call WINPATH,$<)
+
+# test-frame-model: the invariants per allocation, not examples. Alignment on a deliberately
+# misaligned buffer, bounds, used == (ptr - base) + bytes, refusal inertness, disjointness, and the
+# documented determinism (same request sequence, same addresses) -- plus 2000 random allocations.
+build/test_frame_model$(EXE): tests/wb_frame_model_test.c src/wb_frame.c | build
+	$(CC) $(CFLAGS) $(call WINPATHS,$^) -o $(call WINPATH,$@)
+test-frame-model: build/test_frame_model$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
 # test-atomic: memory-ordering wrappers
@@ -284,6 +292,8 @@ build/san/wb_budget_test$(EXE):    tests/wb_budget_test.c    src/wb_budget.c | b
 build/san/test_budget_model$(EXE): tests/wb_budget_model_test.c src/wb_budget.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^
 build/san/wb_frame_test$(EXE):     tests/wb_frame_test.c     src/wb_frame.c | build/san
+	@$(CC) $(SANFLAGS) -o $@ $^
+build/san/test_frame_model$(EXE): tests/wb_frame_model_test.c src/wb_frame.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^
 build/san/wb_atomic_test$(EXE):    tests/wb_atomic_test.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $<
