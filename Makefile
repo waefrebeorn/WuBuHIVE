@@ -171,3 +171,12 @@ build/san:
 	@mkdir -p build/san
 
 .PHONY: san
+
+# Comparison against the brain's own hive (read-only consumer, linked not copied).
+compare_brain: tools/compare_brain.c src/wb_hive.c
+	@test -d $(BRAIN) || { echo "skip: no brain at $(BRAIN)"; exit 0; }
+	$(CC) $(CFLAGS) -Iinclude -I$(BRAIN)/include -o build/compare_brain tools/compare_brain.c src/wb_hive.c $(BRAIN)/src/wubu_hive.c
+	./build/compare_brain
+
+BRAIN ?= $(HOME)/wubuos/src/brain
+.PHONY: compare_brain
