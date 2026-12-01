@@ -1,3 +1,19 @@
+## 2026-12-01 (the map deadlock a mutant exposed)
+
+- **`wb_pool_map` deadlocked on an allocation failure with no jobs in flight.** Its enqueue loop waited on `p->cv` for
+  a worker to recycle a record; with `pending == 0` no worker holds a record, so nothing could ever signal. Found by
+  fault injection: `tests/wb_pool_map_oom_test.c` fails the first allocation the map attempt makes and runs under a
+  watchdog, so the deadlock is reported as a failed check instead of a CI timeout. It waits only when jobs are in
+  flight, otherwise retries `WB_POOL_ENQUEUE_RETRIES` times and then reports.
+- **`wb_pool_map` returns `int`**: 0 complete, -1 stopped early (shutdown, or an allocation failure it could not get
+  past). A `void` map that abandons part of a panel cannot be checked by its caller.
+- **The queue comment was false.** It claimed a "fixed-capacity hive (64 records in flight)"; the hive grows 64 at a
+  time and `wb_hive_emit` fails only when an allocation fails. The comment now says that, and the retry policy follows
+  from it.
+- The gate was vacuous in its first draft (32 chunks fit in the first block, so the injected failure never happened and
+  a truncating mutant passed). It now submits `WB_POOL_JOBS_CAP + 32` chunks to force growth and asserts the injection
+  actually fired. Mutation check: truncating mutant fails 2 of 4 checks; the real code passes all 4.
+
 ## 2026-12-01 (thread heaps, and the hardcoded numbers that hid two bugs)
 
 - **Thread heaps now die with their threads** (`wb_tagheap_thread_free`), and the pool calls it from every worker exit.

@@ -97,7 +97,7 @@ OBJ      := $(patsubst src/%.c,build/%.o,$(SRC) $(THREAD_SRC))
 # second copy that drifts. Dashes here, underscores in the binary names; gates.sh translates.
 COUNTED_GATES := test-hive test-hive-model test-tagheap test-tagheap-model test-budget test-frame test-atomic \
                  test-tls test-hive-oom test-pool-oom test-tagheap-oom test-threadheap-life test-pool \
-                 test-pool-model test-budget-model test-atomic-model test-frame-model test-threadheap
+                 test-pool-model test-pool-map-oom test-budget-model test-atomic-model test-frame-model test-threadheap
 # Binaries that stand alone and assert internally: gates.sh runs these and only checks the exit status.
 EXIT_GATES    := spatial_hash check_vendored
 GATES    := $(COUNTED_GATES) test-vendored test-examples
@@ -238,6 +238,13 @@ build/test_pool_oom$(EXE): tests/wb_pool_oom_test.c tests/oom_pool.c tests/oom_s
 test-pool-oom: build/test_pool_oom$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
+# test-pool-map-oom: a failed allocation during wb_pool_map must be retried, not waited on forever, and a
+# partial panel must be reported (-1) rather than silently truncated. Watchdog: a hang fails the gate.
+build/test_pool_map_oom$(EXE): tests/wb_pool_map_oom_test.c tests/oom_pool.c tests/oom_shim.c | build
+	$(CC) $(CFLAGS) -pthread -Iinclude $(call WINPATHS,$^) -o $(call WINPATH,$@)
+test-pool-map-oom: build/test_pool_map_oom$(EXE)
+	$(RUN)$(call WINPATH,$<)
+
 # test-threadheap-life: per-thread heaps must die with their threads, and a destroyed pool must not strand one heap
 # per worker. Counted through the allocation hooks, with every expectation derived from the same loop that allocates.
 build/test_threadheap_life$(EXE): tests/wb_threadheap_life_test.c tests/oom_threadheap.c tests/oom_shim.c | build
@@ -313,7 +320,7 @@ ASAN_SO := $(shell $(CC) -print-file-name=libasan.so)
 HAVE_ASAN := $(if $(or $(wildcard $(ASAN_A)),$(wildcard $(ASAN_SO))),yes,no)
 
 SANFLAGS := -std=c11 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude
-SAN_BINS := build/san/wb_hive_test$(EXE) build/san/test_hive_model$(EXE) build/san/wb_tagheap_test$(EXE)             build/san/test_tagheap_model$(EXE) build/san/test_pool_model$(EXE) build/san/test_budget_model$(EXE)             build/san/test_frame_model$(EXE) build/san/test_atomic_model$(EXE) build/san/wb_budget_test$(EXE)             build/san/wb_frame_test$(EXE) build/san/wb_atomic_test$(EXE) build/san/wb_tls_test$(EXE)             build/san/wb_pool_test$(EXE) build/san/wb_threadheap_test$(EXE) build/san/test_hive_oom$(EXE) build/san/test_pool_oom$(EXE) build/san/test_threadheap_life$(EXE) build/san/test_tagheap_oom$(EXE) build/san/spatial_hash$(EXE)
+SAN_BINS := build/san/wb_hive_test$(EXE) build/san/test_hive_model$(EXE) build/san/wb_tagheap_test$(EXE)             build/san/test_tagheap_model$(EXE) build/san/test_pool_model$(EXE) build/san/test_budget_model$(EXE)             build/san/test_frame_model$(EXE) build/san/test_atomic_model$(EXE) build/san/wb_budget_test$(EXE)             build/san/wb_frame_test$(EXE) build/san/wb_atomic_test$(EXE) build/san/wb_tls_test$(EXE)             build/san/wb_pool_test$(EXE) build/san/wb_threadheap_test$(EXE) build/san/test_hive_oom$(EXE) build/san/test_pool_map_oom$(EXE) build/san/test_pool_oom$(EXE) build/san/test_threadheap_life$(EXE) build/san/test_tagheap_oom$(EXE) build/san/spatial_hash$(EXE)
 
 ifeq ($(HAVE_ASAN),no)
 # A skip that looks like a pass is how "verified" becomes a lie, so this exits 2 and
@@ -370,6 +377,8 @@ build/san/test_pool_model$(EXE): tests/wb_pool_model_test.c $(POOL_DEPS) | build
 	@$(CC) $(SANFLAGS) $(PTHREAD) -o $@ $^
 build/san/wb_threadheap_test$(EXE): tests/wb_threadheap_test.c src/wb_tagheap.c src/wb_hive.c src/wb_tls.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^ $(PTHREAD)
+build/san/test_pool_map_oom$(EXE): tests/wb_pool_map_oom_test.c tests/oom_pool.c tests/oom_shim.c | build/san
+	@$(CC) $(SANFLAGS) $(PTHREAD) -o $@ $^
 build/san/test_threadheap_life$(EXE): tests/wb_threadheap_life_test.c tests/oom_threadheap.c tests/oom_shim.c | build/san
 	@$(CC) $(SANFLAGS) $(PTHREAD) -o $@ $^
 build/san/spatial_hash$(EXE):      examples/spatial_hash.c   src/wb_hive.c | build/san

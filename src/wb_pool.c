@@ -10,6 +10,8 @@
  * is the memory, the links are the ordering.
  */
 #include "wb_pool.h"
+
+#include <sched.h>
 #include "wb_hive.h"
 #include "wb_tagheap.h"
 
@@ -155,8 +157,8 @@ int wb_pool_nthreads(const wb_pool *p) { return p ? p->nthreads : 0; }
 
 /* ---- deterministic parallel-for ------------------------------------------ */
 
-void wb_pool_map(wb_pool *p, wb_pool_map_fn fn, int n, int nslots, void *user) {
-    if (!p || !fn || n <= 0 || nslots <= 0) return;
+int wb_pool_map(wb_pool *p, wb_pool_map_fn fn, int n, int nslots, void *user) {
+    if (!p || !fn || n <= 0 || nslots <= 0) return 0;
     if (nslots > n) nslots = n;
     for (int i = 0; i < nslots; i++) {
         /* int64_t, not long: on Windows long is 32 bits, so (long)i * n wrapped for large
@@ -165,17 +167,27 @@ void wb_pool_map(wb_pool *p, wb_pool_map_fn fn, int n, int nslots, void *user) {
         int start = (int)((int64_t)i * n / nslots);
         int end   = (int)((int64_t)(i + 1) * n / nslots);
         pthread_mutex_lock(&p->m);
-        if (p->shutdown) { pthread_mutex_unlock(&p->m); return; }
-        /* The job queue is a fixed-capacity hive (64 records in flight). Returning here when
-         * it is momentarily full silently abandoned the rest of the partition -- a 300000
-         * element panel with 60000 slots ran 59984 chunks, left 80 elements untouched, and
-         * returned without waiting for the chunks it had already submitted, so the caller
-         * could free buffers while workers were still writing into them. Wait for a worker
-         * to recycle a record instead: backpressure, not truncation. */
+        if (p->shutdown) { pthread_mutex_unlock(&p->m); return -1; }
+        /* Enqueueing can fail, and the two reasons are not the same problem. The queue is NOT fixed capacity (the hive
+         * grows 64 records at a time), so a failure means an allocation failed. If jobs are in flight, a worker will
+         * free a record and wake us: wait -- that is backpressure. If nothing is in flight, nobody can wake us, so
+         * waiting would hang the panel forever (proved by tests/wb_pool_map_oom_test.c). Retry a bounded number of
+         * times, then report -1 rather than either hanging or silently truncating the panel. */
         wb_pool_job *j;
-        while (!(j = (wb_pool_job *)wb_hive_emit(&p->jobs))) {
-            if (p->shutdown) { pthread_mutex_unlock(&p->m); return; }
-            pthread_cond_wait(&p->cv, &p->m);
+        int retries = 0;
+        for (;;) {
+            j = (wb_pool_job *)wb_hive_emit(&p->jobs);
+            if (j) break;
+            if (p->shutdown) { pthread_mutex_unlock(&p->m); return -1; }
+            if (p->pending > 0) {
+                pthread_cond_wait(&p->cv, &p->m);
+                retries = 0;
+                continue;
+            }
+            if (retries++ >= WB_POOL_ENQUEUE_RETRIES) { pthread_mutex_unlock(&p->m); return -1; }
+            pthread_mutex_unlock(&p->m);
+            sched_yield();
+            pthread_mutex_lock(&p->m);
         }
         j->fn = NULL; j->user = user; j->map_fn = fn;
         j->start = start; j->end = end; j->slot = i; j->next = NULL;
@@ -186,4 +198,5 @@ void wb_pool_map(wb_pool *p, wb_pool_map_fn fn, int n, int nslots, void *user) {
         pthread_mutex_unlock(&p->m);
     }
     wb_pool_wait(p);
+    return 0;
 }

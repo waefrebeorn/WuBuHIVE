@@ -13,7 +13,7 @@ e->target = wb_hive_emit(&entities);   /* point at it forever; nothing ever move
 wb_hive_drop(&entities, e);            /* O(1): one skip byte + one freelist entry */
 ```
 
-C11, no dependencies, no global state. `make` builds it; `make test` runs **23613 adversarial checks**.
+C11, no dependencies, no global state. `make` builds it; `make test` runs **23617 adversarial checks**.
 
 ```sh
 git clone https://github.com/waefrebeorn/WuBuHIVE && cd WuBuHIVE
@@ -290,6 +290,14 @@ down.
 several threads incremented at once, so the same run reported 1, 2 and 27 outstanding allocations. They are atomics
 now, and the shim can dump every surviving allocation by size (`WB_OOM_DUMP=1`) instead of leaving a bare count to be
 guessed at.
+
+`test-pool-map-oom` came out of a mutant that the whole suite let through. The job queue is not fixed capacity, so the
+only way `wb_pool_map` can fail to enqueue is a failed allocation -- and when that happened with nothing in flight, it
+waited on a condition variable that no worker could signal, because no worker had a job. The panel hung forever: the
+gate proves it with a watchdog rather than letting CI's timeout report "something was slow". A failed allocation is now
+retried a bounded number of times (`WB_POOL_ENQUEUE_RETRIES`), `wb_pool_map` returns 0 or -1 instead of abandoning work
+behind a `void` return, and the comment that claimed a "fixed-capacity hive (64 records in flight)" is gone -- it
+described a queue that grows.
 
 The policy those gates enforce — fail with `NULL`, reserve before mutate, refuse rather than corrupt, teardown always
 releases — is written down in [docs/ALLOCATION_FAILURE_POLICY.md](docs/ALLOCATION_FAILURE_POLICY.md), with the three

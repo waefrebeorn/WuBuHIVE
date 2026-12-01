@@ -15,6 +15,10 @@
 /* First capacity of the job queue (hive slots). It grows; this only sizes the first allocation, which is why it is a
  * named constant and not a 64 in the constructor. */
 #define WB_POOL_JOBS_CAP 64u
+/* How many times wb_pool_map re-attempts a failed enqueue when nothing is in flight. A failed allocation can be a
+ * one-off; an unbounded retry would spin, and waiting for a worker to recycle a record would wait for a waker that
+ * does not exist (no job is running). */
+#define WB_POOL_ENQUEUE_RETRIES 1000
 
 typedef void (*wb_pool_fn)(void *user);
 
@@ -35,6 +39,10 @@ int  wb_pool_nthreads(const wb_pool *p);
 /* Deterministic parallel-for: [0,n) split into nslots contiguous chunks; chunk
  * i runs on the pool and reports through slot i. The caller reduces the nslots
  * partials, so the total is order-independent. */
-void wb_pool_map(wb_pool *p, wb_pool_map_fn fn, int n, int nslots, void *user);
+/* Partition [0,n) into nslots chunks and run them. Returns 0 when every chunk ran. Returns -1 when the map could not
+ * complete: the pool is shutting down, or an allocation failed and no job was in flight to recycle a record (retried
+ * WB_POOL_ENQUEUE_RETRIES times). A caller that must distinguish "ran everything" from "stopped early" checks this;
+ * a -1 never means "some chunks were silently dropped and we called it success". */
+int  wb_pool_map(wb_pool *p, wb_pool_map_fn fn, int n, int nslots, void *user);
 
 #endif /* WB_POOL_H */
