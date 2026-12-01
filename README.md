@@ -158,6 +158,7 @@ make          # build build/libwubuhive.a
 make test     # run every gate
 make bench    # the measurements above
 make starter  # build the template, so the docs cannot drift from what compiles
+make san      # every gate + the example under ASan+UBSan
 ```
 
 `make test` runs eight gates: `test-hive`, `test-tagheap`, `test-budget`, `test-frame`, `test-atomic`, `test-tls`,
@@ -165,6 +166,12 @@ make starter  # build the template, so the docs cannot drift from what compiles
 boundaries, double-drop, unknown-pointer drop, freelist exhaustion and recycling, address stability across churn,
 destructor counts under `clear_with`, scrambled drop order, NULL callbacks, and `wb_hive_validate` catching a corrupted
 live count, an unsorted block index, and a short index (`-1`…`-5`).
+
+`make san` builds the same gates plus the example under **AddressSanitizer and UndefinedBehaviorSanitizer** and runs
+all nine: every one is clean (no leaks, no UB reports). That target exists because its first run found a real bug — the
+suite itself dropped three elements that still owned `strdup`ed strings, which is precisely the `drop`-is-not-a-
+destructor hazard this README lists under "the three things people get wrong". The leak was in the test, the lesson was
+in the library.
 
 `wb_hive_validate` is the gate to call from your own tests: it checks every invariant and returns the first violation
 as a negative code.

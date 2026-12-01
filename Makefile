@@ -131,3 +131,38 @@ test-examples: examples
 	@for e in $(EXAMPLES); do echo "== $$e"; ./$$e; done
 
 .PHONY: examples test-examples
+
+# Sanitizers: the same gates, built with ASan+UBSan. A clean run is evidence; a check
+# nobody can re-run is folklore. The suite's own first sanitizer run found a real leak
+# (elements dropped while still owning memory), which is why this target exists.
+SANFLAGS := -std=c11 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude
+SAN_BINS := build/san/wb_hive_test.exe build/san/wb_tagheap_test.exe build/san/wb_budget_test.exe \
+            build/san/wb_frame_test.exe build/san/wb_atomic_test.exe build/san/wb_tls_test.exe \
+            build/san/wb_pool_test.exe build/san/wb_threadheap_test.exe build/san/spatial_hash.exe
+
+san: $(SAN_BINS)
+	@for b in $(SAN_BINS); do printf '%-26s ' $$b; if ./$$b >/dev/null 2>build/san/err.txt; then echo OK; else echo FAIL; tail -5 build/san/err.txt; exit 1; fi; done
+
+build/san/wb_hive_test.exe:      tests/wb_hive_test.c      src/wb_hive.c | build/san
+	@gcc $(SANFLAGS) -o $@ $^
+build/san/wb_tagheap_test.exe:   tests/wb_tagheap_test.c   src/wb_tagheap.c src/wb_hive.c src/wb_tls.c | build/san
+	@gcc $(SANFLAGS) -o $@ $^ -pthread
+build/san/wb_budget_test.exe:    tests/wb_budget_test.c    src/wb_budget.c | build/san
+	@gcc $(SANFLAGS) -o $@ $^
+build/san/wb_frame_test.exe:     tests/wb_frame_test.c     src/wb_frame.c | build/san
+	@gcc $(SANFLAGS) -o $@ $^
+build/san/wb_atomic_test.exe:    tests/wb_atomic_test.c | build/san
+	@gcc $(SANFLAGS) -o $@ $<
+build/san/wb_tls_test.exe:       tests/wb_tls_test.c       src/wb_tls.c | build/san
+	@gcc $(SANFLAGS) -o $@ $^
+build/san/wb_pool_test.exe:      tests/wb_pool_test.c      src/wb_pool.c src/wb_hive.c | build/san
+	@gcc $(SANFLAGS) -o $@ $^ -pthread
+build/san/wb_threadheap_test.exe: tests/wb_threadheap_test.c src/wb_tagheap.c src/wb_hive.c src/wb_tls.c | build/san
+	@gcc $(SANFLAGS) -o $@ $^ -pthread
+build/san/spatial_hash.exe:      examples/spatial_hash.c   src/wb_hive.c | build/san
+	@gcc $(SANFLAGS) -o $@ $^
+
+build/san:
+	@mkdir -p build/san
+
+.PHONY: san

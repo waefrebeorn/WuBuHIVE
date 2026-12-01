@@ -219,9 +219,16 @@ int main(void) {
             CHECK(v[i] != NULL, "owner emit");
             v[i]->id = i; v[i]->owned = (char *)malloc(32);
         }
-        wb_hive_drop(&ow, v[1]);                          /* hole in block 0 */
-        wb_hive_drop(&ow, v[4]);                          /* hole in block 1 */
-        wb_hive_drop(&ow, v[8]);                          /* hole in block 2 */
+        /* drop() is not a destructor either: an element that owns memory must be
+         * cleaned up by the caller BEFORE it is dropped, because after the drop the
+         * slot is a freelist entry and clear_with will (correctly) never see it.
+         * ASan found this leak the first time the suite ran under it. */
+        int drops[3] = { 1, 4, 8 };
+        for (int k = 0; k < 3; k++) {
+            free(v[drops[k]]->owned);
+            v[drops[k]]->owned = NULL;
+            wb_hive_drop(&ow, v[drops[k]]);               /* hole, one per block */
+        }
         g_dtors = 0;
         wb_hive_clear_with(&ow, owner_dtor);
         CHECK(g_dtors == 6, "clear_with destructs every LIVE element exactly once (9 emitted - 3 dropped)");

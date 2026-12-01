@@ -93,6 +93,11 @@ hive bug — and `clear_with` will happily `free()` that stale pointer.
 detection, keep a generation counter in your element or a separate handle table; the hive gives you stability, not
 validation.
 
+**`drop` is not a destructor either.** An element that owns memory has to be cleaned up by the caller *before* it is
+dropped. After the drop the slot is a freelist entry, and `clear_with` visits only live slots — correctly, since a
+recycled slot may already belong to someone else. This is not theoretical: the first ASan run over the test suite found
+exactly this leak in the suite itself, three `strdup`ed names whose elements were dropped without being freed.
+
 **`clear` does not run destructors.** It frees the block array only. If elements own memory, use `clear_with`.
 
 ---
