@@ -278,6 +278,10 @@ Two jobs then shared one record, the linked queue lost entries, and `pending` ne
 `test-hive-oom`: fail the freelist growth, attempt a drop, then emit and require the new element not to be the live one
 whose drop was refused.
 
+The policy those gates enforce — fail with `NULL`, reserve before mutate, refuse rather than corrupt, teardown always
+releases — is written down in [docs/ALLOCATION_FAILURE_POLICY.md](docs/ALLOCATION_FAILURE_POLICY.md), with the three
+industry policies it chooses between and an explicit list of what is *not* claimed.
+
 `test-tagheap-oom` covers the heap with no `free(ptr)`: a tag owns its bytes until `reset_tag`, so a failure must not
 lose the block a tag is already using, must keep the other tags' live bytes untouched, and must still release every
 buffer. Its accounting is exact (`used += bytes`, `peak` = max), so the gate compares `used`/`peak` per tag against a
