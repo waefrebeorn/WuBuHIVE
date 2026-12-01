@@ -71,7 +71,7 @@ THREAD_SRC := src/wb_pool.c
 LIB      := build/libwubuhive.a
 OBJ      := $(patsubst src/%.c,build/%.o,$(SRC) $(THREAD_SRC))
 
-GATES    := test-vendored test-examples test-hive test-hive-model test-tagheap test-budget test-frame test-atomic test-tls \
+GATES    := test-vendored test-examples test-hive test-hive-model test-tagheap test-tagheap-model test-budget test-frame test-atomic test-tls \
             test-pool test-threadheap
 
 .PHONY: all test check check-all $(GATES) clean starter bench skipspike examples san compare_brain
@@ -116,6 +116,14 @@ test-hive-model: build/test_hive_model$(EXE)
 build/test_tagheap$(EXE): tests/wb_tagheap_test.c src/wb_tagheap.c src/wb_hive.c src/wb_tls.c | build
 	$(CC) $(CFLAGS) $(call WINPATHS,$^) -o $(call WINPATH,$@)
 test-tagheap: build/test_tagheap$(EXE)
+	$(RUN)$(call WINPATH,$<)
+
+# test-tagheap-model: the tag heap against a model of what it promises. No free(ptr) means
+# two live allocations may never share a byte; a 256-byte block with 40-byte requests forces
+# the block-switch path that a single 128+128 case never reaches.
+build/test_tagheap_model$(EXE): tests/wb_tagheap_model_test.c src/wb_tagheap.c src/wb_hive.c src/wb_tls.c | build
+	$(CC) $(CFLAGS) $(call WINPATHS,$^) -o $(call WINPATH,$@)
+test-tagheap-model: build/test_tagheap_model$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
 # test-budget: named byte budgets
@@ -202,7 +210,7 @@ ASAN_SO := $(shell $(CC) -print-file-name=libasan.so)
 HAVE_ASAN := $(if $(or $(wildcard $(ASAN_A)),$(wildcard $(ASAN_SO))),yes,no)
 
 SANFLAGS := -std=c11 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude
-SAN_BINS := build/san/wb_hive_test$(EXE) build/san/test_hive_model$(EXE) build/san/wb_tagheap_test$(EXE) build/san/wb_budget_test$(EXE) \
+SAN_BINS := build/san/wb_hive_test$(EXE) build/san/test_hive_model$(EXE) build/san/wb_tagheap_test$(EXE)             build/san/test_tagheap_model$(EXE) build/san/wb_budget_test$(EXE) \
             build/san/wb_frame_test$(EXE) build/san/wb_atomic_test$(EXE) build/san/wb_tls_test$(EXE) \
             build/san/wb_pool_test$(EXE) build/san/wb_threadheap_test$(EXE) build/san/spatial_hash$(EXE)
 
@@ -233,6 +241,8 @@ build/san/test_hive_model$(EXE): tests/wb_hive_model_test.c src/wb_hive.c | buil
 	@$(CC) $(SANFLAGS) -o $@ $^
 build/san/wb_tagheap_test$(EXE):   tests/wb_tagheap_test.c   src/wb_tagheap.c src/wb_hive.c src/wb_tls.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^ $(PTHREAD)
+build/san/test_tagheap_model$(EXE): tests/wb_tagheap_model_test.c src/wb_tagheap.c src/wb_hive.c src/wb_tls.c | build/san
+	@$(CC) $(SANFLAGS) -o $@ $^
 build/san/wb_budget_test$(EXE):    tests/wb_budget_test.c    src/wb_budget.c | build/san
 	@$(CC) $(SANFLAGS) -o $@ $^
 build/san/wb_frame_test$(EXE):     tests/wb_frame_test.c     src/wb_frame.c | build/san

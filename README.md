@@ -13,11 +13,11 @@ e->target = wb_hive_emit(&entities);   /* point at it forever; nothing ever move
 wb_hive_drop(&entities, e);            /* O(1): one skip byte + one freelist entry */
 ```
 
-C11, no dependencies, no global state. `make` builds it; `make test` runs **12068 adversarial checks**.
+C11, no dependencies, no global state. `make` builds it; `make test` runs **15627 adversarial checks**.
 
 ```sh
 git clone https://github.com/waefrebeorn/WuBuHIVE && cd WuBuHIVE
-make && make test                                    # 12068 checks, 0 failed
+make && make test                                    # 15627 checks, 0 failed
 make bench                                           # the numbers quoted below
 cp -r templates/starter ~/myproject && cd ~/myproject && make && ./starter
 ```
@@ -189,11 +189,20 @@ sh tools/gates.sh   # run the gates and assert the check count below is still tr
 **exits 2** instead of passing quietly — a skip that looks like a pass is how "verified" becomes a lie. CI runs the real
 thing on Linux with both gcc and clang.
 
-`make test` runs nine gates: `test-hive`, `test-tagheap`, `test-budget`, `test-frame`, `test-atomic`, `test-tls`,
-`test-pool`, `test-threadheap` — **12068 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
+`make test` runs ten gates: `test-hive`, `test-tagheap`, `test-budget`, `test-frame`, `test-atomic`, `test-tls`,
+`test-pool`, `test-threadheap` — **15627 checks, 0 failed**. They are adversarial, not smoke tests: holes at block
 boundaries, double-drop, unknown-pointer drop, freelist exhaustion and recycling, address stability across churn,
 destructor counts under `clear_with`, scrambled drop order, NULL callbacks, and `wb_hive_validate` catching a corrupted
 live count, an unsorted block index, and a short index (`-1`…`-6`).
+
+`test-tagheap-model` does the same for the tag heap, where the promise is different and sharper: this heap has
+no `free(ptr)`, so a block keeps owning its bytes until `reset_tag`, and **two live allocations may never share a
+byte**. A 256-byte block with 40-byte requests forces the block-switch path a single 128+128 case never reaches.
+It found that a *filled* block was marked free while it still owned live bytes, so `block_new()` handed the same
+registry record straight back with `used = 0` — with a 64-byte block, three live 60-byte allocations all returned
+the same address and the first two were silently overwritten. Ownership now ends only at `reset_tag`. Proved by
+reintroducing the defect in a scratch copy: the gate reports 111 failures, all `a live allocation never overlaps
+another live one`.
 
 `test-hive-model` is the one gate that does not trust this repository's idea of correct: it keeps a flat-array
 reference model beside the hive and replays deterministic pseudo-random op streams (emit, drop by pointer, drop by

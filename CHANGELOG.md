@@ -1,3 +1,17 @@
+## 2026-12-01 (tagheap: a full block was handed out again)
+
+- **`wb_tagheap_alloc()` marked a full block `in_use = 0`** when it switched to a new block. This heap has no
+  `free(ptr)`: a block keeps owning its bytes until `reset_tag`. `wb_tagheap_block_new()` therefore picked that very
+  registry record, reset `used` to 0 and returned the same base — with a 64-byte block, three live 60-byte
+  allocations all came back as one address, and writing the third silently destroyed the first two. `used()` kept
+  counting 180 bytes in a single 64-byte block. Ownership now ends only at `reset_tag`.
+- **New gate `test-tagheap-model` (3559 checks)**: deterministic alloc/reset/budget streams over a 256-byte block,
+  asserting after every operation that a live allocation never overlaps another live one, that alignment holds, that
+  `used()`/`peak()` equal the requested bytes and high-water mark, that a refusal is always the budget's doing and
+  never moves `used()`, and that the hive-backed block registry still validates. Proven to fire: a scratch copy with
+  the defect reintroduced reports 111 failures.
+- Suite total: **15627 checks** (ten gates).
+
 ## 2026-12-01 (hive: two defects the differential gate found)
 
 - **`wb_hive_capacity()` was `n_blocks * block_cap`**, which is only true when every block is the same size. With

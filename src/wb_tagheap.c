@@ -81,8 +81,12 @@ void *wb_tagheap_alloc(wb_tagheap *h, uint32_t tag, size_t bytes, size_t align) 
     uintptr_t cur = (uintptr_t)(blk->base + blk->used);
     size_t pad = (size_t)((align - (cur & (align - 1))) & (align - 1));
     if (bytes > blk->cap || pad > blk->cap - blk->used || bytes > blk->cap - pad - blk->used) {
-        /* the current block is full: release it to the registry and take another */
-        blk->in_use = 0;
+        /* The current block is full. It is NOT released: this heap has no free(ptr), so a
+         * block keeps owning its bytes until reset_tag frees the tag. Marking it free here
+         * let block_new() hand the same registry record straight back (used = 0, same base),
+         * so the next allocation returned the same address as the first -- with a 64-byte
+         * block, three live 60-byte allocations all came back as one pointer and the first
+         * two were silently overwritten. Only reset_tag clears in_use. */
         t->cur = NULL;
         blk = wb_tagheap_block_new(h, tag);
         if (!blk) return NULL;
