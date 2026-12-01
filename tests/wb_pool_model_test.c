@@ -46,7 +46,6 @@ typedef struct {
     int   seen[MAX_SLOTS];
     int   start[MAX_SLOTS];
     int   end[MAX_SLOTS];
-    int   used_slots;  /* distinct slots called, for small-slot panels only */
 } map_state;
 
 static void map_chunk(int start, int end, int slot, void *user)
@@ -56,7 +55,10 @@ static void map_chunk(int start, int end, int slot, void *user)
     for (int i = start; i < end; i++) s->hits[i]++;
     if (slot < 0) { s->bad_chunk = 1; return; }
     if (slot >= MAX_SLOTS) { s->slots_over = 1; return; }  /* large panels: coverage only */
-    if (!s->seen[slot]) { s->seen[slot] = 1; s->used_slots++; }
+    /* no shared counter here: used_slots++ from several workers is a read-modify-write race and
+     * undercounts (6 of 7 observed on Linux). Setting a per-slot flag is idempotent; the total is
+     * derived after the run, when only one thread is alive. */
+    s->seen[slot] = 1;
     s->start[slot] = start;
     s->end[slot] = end;
 }
@@ -69,6 +71,13 @@ static void state_init(map_state *s, int n)
 }
 
 static void state_free(map_state *s) { free(s->hits); }
+
+static int slots_seen(const map_state *s)
+{
+    int k = 0;
+    for (int i = 0; i < MAX_SLOTS; i++) if (s->seen[i]) k++;
+    return k;
+}
 
 /* sum of hits is not used: each element is written by exactly one chunk, so hits[] carries the
  * whole answer and no counter races with a second writer */
@@ -107,7 +116,7 @@ int main(void)
     state_init(&base, 1000);
     wb_pool_map(p, map_chunk, 1000, 7, &base);
     CHECK(covered_exactly_once(&base), "map covers [0,n) exactly once across 7 slots");
-    CHECK(base.used_slots == 7, "seven slots each got exactly one chunk");
+    CHECK(slots_seen(&base) == 7, "seven slots each got exactly one chunk");
     CHECK(!base.bad_chunk, "every chunk lies inside [0,n)");
 
     /* adjacency: sort slots by start and require chained coverage */
@@ -129,7 +138,7 @@ int main(void)
         map_state s;
         state_init(&s, 1000);
         wb_pool_map(q, map_chunk, 1000, 7, &s);
-        int same = (s.used_slots == base.used_slots);
+        int same = (slots_seen(&s) == slots_seen(&base));
         for (int k = 0; k < MAX_SLOTS; k++)
             if (base.seen[k] && (s.start[k] != base.start[k] || s.end[k] != base.end[k])) same = 0;
         CHECK(same, "the partition does not depend on the thread count");
@@ -160,7 +169,7 @@ int main(void)
         state_init(&s, 3);
         wb_pool_map(p, map_chunk, 3, 8, &s);
         CHECK(covered_exactly_once(&s), "n < nslots still covers the panel exactly once");
-        CHECK(s.used_slots <= 3, "n < nslots never calls a slot at or past n");
+        CHECK(slots_seen(&s) <= 3, "n < nslots never calls a slot at or past n");
         CHECK(!s.bad_chunk, "no chunk starts past the end of the panel");
         state_free(&s);
     }
