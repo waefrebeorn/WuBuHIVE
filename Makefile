@@ -86,7 +86,7 @@ CFLAGS  ?= -std=c11 -O2 -Wall -Wextra
 CFLAGS  += -Iinclude
 LDLIBS  += -lm
 
-SRC      := src/wb_hive.c src/wb_tagheap.c src/wb_budget.c src/wb_frame.c src/wb_tls.c
+SRC      := src/wb_hive.c src/wb_tagheap.c src/wb_budget.c src/wb_frame.c src/wb_tls.c src/wb_pack.c
 THREAD_SRC := src/wb_pool.c
 POOL_DEPS  := src/wb_pool.c src/wb_hive.c src/wb_tagheap.c src/wb_tls.c
 
@@ -97,7 +97,8 @@ OBJ      := $(patsubst src/%.c,build/%.o,$(SRC) $(THREAD_SRC))
 # second copy that drifts. Dashes here, underscores in the binary names; gates.sh translates.
 COUNTED_GATES := test-hive test-hive-model test-tagheap test-tagheap-model test-budget test-frame test-atomic \
                  test-tls test-hive-oom test-pool-oom test-tagheap-oom test-threadheap-life test-pool \
-                 test-pool-model test-pool-map-oom test-budget-model test-atomic-model test-frame-model test-threadheap
+                 test-pool-model test-pool-map-oom test-budget-model test-atomic-model test-frame-model test-threadheap \
+                 test-pack
 # Binaries that stand alone and assert internally: gates.sh runs these and only checks the exit status.
 EXIT_GATES    := spatial_hash check_vendored
 GATES    := $(COUNTED_GATES) test-vendored test-examples
@@ -180,6 +181,13 @@ test-tagheap-model: build/test_tagheap_model$(EXE)
 build/test_budget$(EXE): tests/wb_budget_test.c src/wb_budget.c | build
 	$(CC) $(CFLAGS) $(call WINPATHS,$^) -o $(call WINPATH,$@)
 test-budget: build/test_budget$(EXE)
+	$(RUN)$(call WINPATH,$<)
+
+# test-pack: register stacking size table. The load-bearing case is the partial word:
+# rounding element counts DOWN to whole words makes a budget look satisfied and then OOMs.
+build/test_pack$(EXE): tests/wb_pack_test.c src/wb_pack.c | build
+	$(CC) $(CFLAGS) $(call WINPATHS,$^) -o $(call WINPATH,$@)
+test-pack: build/test_pack$(EXE)
 	$(RUN)$(call WINPATH,$<)
 
 # test-budget-model: the ordering contract, where it is load-bearing. Exact sums under 8-thread

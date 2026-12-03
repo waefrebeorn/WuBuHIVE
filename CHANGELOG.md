@@ -1,3 +1,20 @@
+## 2026-12-03 (register stacking: the packing table is the memory budget)
+
+- **`wb_pack` added: element width as the memory accounting.** `wb_pack_elems_per_word(fmt)` is
+  1/2/4/8 for f32/f16/i8/i4; `wb_pack_bytes()` converts an element count to word-rounded bytes;
+  `wb_pack_slots_that_fit()` answers residency from a budget. Pure integer arithmetic, no
+  allocation, no globals — a size table that can be wrong inside a malloc is not a size table.
+- **A partial word is still a word.** 1 i4 element costs 4 bytes, 9 cost 8. Rounding element
+  counts down to whole words silently under-allocates by up to `epw-1` words per tensor. Gated.
+- **Scale/metadata is explicitly out of scope**, and the header says so: a packed tensor carries
+  a per-group scale that callers must add with the same rounding, or the budget is a lower bound.
+- Gate: `tests/wb_pack_test.c`, 39 checks, including SIZE_MAX overflow refusal, exact-boundary
+  budgets (one byte short fits zero), and the ratio invariant (exact on word multiples, within one
+  word otherwise — rounding must never make a narrower format cost more than half a wider one).
+- Provenance: this is the packing census from WuBuMM's H3 hive (2026-12-03), where a
+  385,351,680-element slot layout prices at 735 MB f16 / 367.5 MB i8 / 183.8 MB i4 and a 1,536 MB
+  budget therefore holds 2 / 4 / 8 blocks.
+
 ## 2026-12-01 (the map deadlock a mutant exposed)
 
 - **`wb_pool_map` deadlocked on an allocation failure with no jobs in flight.** Its enqueue loop waited on `p->cv` for

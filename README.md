@@ -79,6 +79,7 @@ queues, spatial-hash buckets, listener lists — and never repair them.
 | `wb_budget` | named byte budgets that fail the build when exceeded | — |
 | `wb_tls` | one pointer per thread, portably | — |
 | `wb_atomic` | explicit memory-ordering wrappers | — |
+| `wb_pack` | register stacking: element width as the memory accounting (f32/f16/i8/i4 per word) | — |
 
 Headers are in `include/`, each self-contained and documented where it is declared.
 
@@ -151,6 +152,41 @@ The cost is honest: 4 bytes per slot, which is why it is opt-in rather than defa
 hive is cleared and a *new* block happens to be allocated at the freed block's address, a handle into the old block can
 alias. That is why `wb_hive_handle_drop` re-validates instead of trusting the handle, and why handles are for catching
 lifetime bugs, not for replacing ownership.
+
+## Register stacking: packing is the memory budget
+
+The hive answers *where* an object lives. `wb_pack` answers *how big it is* in the only unit the
+allocator spends — 32-bit words. One word holds `32 / bits` elements, so the same logical tensor
+costs a different number of words depending on how it is stacked:
+
+| stack | elements per word | 1 M elements |
+|---|---|---|
+| f32 | 1 | 4,000,000 B |
+| f16 | 2 | 2,000,000 B |
+| i8 | 4 | 1,000,000 B |
+| i4 | 8 | 500,000 B |
+
+That table is what turns a fixed budget into a decision made *before* allocating: how many
+weight blocks can be resident, whether a tensor fits beside its transients, which precision a
+layer can afford. Measured in WuBuMM's H3 engine (2026-12-03), one 385,351,680-element slot
+layout prices at **735 MB f16, 367.5 MB i8, 183.8 MB i4** — so a 1,536 MB budget holds 2, 4 or
+8 slots respectively. The engine's GEMM transients are what overflow that budget, which is why
+the same 8 GB card behaves completely differently at i4 than at f16.
+
+Two invariants, both gated in `tests/wb_pack_test.c` (39 checks):
+
+1. **A partial word is still a word.** 1 i4 element costs 4 bytes; 9 cost 8. Rounding element
+   counts down to whole words under-allocates by up to `epw - 1` words per tensor — the bug that
+   makes a budget look satisfied and then OOMs.
+2. **Scale/metadata is not free and is not included.** A packed weight tensor carries a scale per
+   group; callers must add that with the same rounding, or the number is a lower bound wearing an
+   exact number's clothes.
+
+```c
+#include "wb_pack.h"
+size_t need = wb_pack_bytes(385351680, WB_PACK_I4);            /* 183.8 MB  */
+size_t fit  = wb_pack_slots_that_fit(1536u<<20, 385351680, WB_PACK_I4);  /* 8 */
+```
 
 ## Documentation
 
@@ -399,9 +435,9 @@ manages.
 
 ```
 include/   wb_hive.h  wb_tagheap.h  wb_budget.h  wb_frame.h
-           wb_atomic.h  wb_tls.h  wb_pool.h
+           wb_atomic.h  wb_tls.h  wb_pool.h  wb_pack.h
 src/       wb_hive.c  wb_tagheap.c  wb_budget.c  wb_frame.c
-           wb_tls.c  wb_pool.c
+           wb_tls.c  wb_pool.c  wb_pack.c
 tests/     one gate per module, plus the threaded pair
 tools/     bench.c — the measurements above
 docs/      USAGE.md — the manual
