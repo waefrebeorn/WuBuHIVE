@@ -1,3 +1,29 @@
+## 2026-12-03 -- register stacking meets a real engine
+
+* `wb_pack_group_bytes()` / `wb_pack_group_fits()`: the per-group scale metadata that rule 2 said "callers must add" is
+  now priced by the module, and the self-check pins it against three layouts measured off a live engine
+  (`Q2_0` 324 B, `NVFP4` 648 B, `q8_K` 9 x 292 B for a 1152/2304-element row).
+* `WB_PACK_I2`: 2-bit codes, 16 per word -- what `Q2_0` and the `IQ2_*` families actually store.
+* New `docs/REGISTER_STACKING_MEASURED.md`: the group table, the **divisor trap** (1152 is 36 whole 32-groups but 4.5
+  256-groups; truncation there produced a 374x error that looked like a broken kernel), and why width is a throughput
+  argument as much as an allocation one.
+* New `docs/HIVE_AS_GPU_RESIDENCY.md`: the engine's residency slot table as a hive consumer, the four rules it already
+  enforces (tuple identity, block-level padding, ownership flag, LRU clock), the measured 4096 slots / 192 slabs / 97.7 %
+  hit rate, and the one thing it still lacks -- a per-slot generation counter.
+
+## 2026-12-03 -- register stacking meets a real engine
+
+* `wb_pack_group_bytes()` / `wb_pack_group_fits()`: the per-group scale metadata that rule 2 said "callers must add" is
+  now priced by the module, and the self-check pins it against three layouts measured off a live engine
+  (`Q2_0` 324 B, `NVFP4` 648 B, `q8_K` 9 x 292 B for a 1152/2304-element row).
+* `WB_PACK_I2`: 2-bit codes, 16 per word -- what `Q2_0` and the `IQ2_*` families actually store.
+* New `docs/REGISTER_STACKING_MEASURED.md`: the group table, the **divisor trap** (1152 is 36 whole 32-groups but 4.5
+  256-groups; truncation there produced a 374x error that looked like a broken kernel), and why width is a throughput
+  argument as much as an allocation one.
+* New `docs/HIVE_AS_GPU_RESIDENCY.md`: the engine's residency slot table as a hive consumer, the four rules it already
+  enforces (tuple identity, block-level padding, ownership flag, LRU clock), the measured 4096 slots / 192 slabs / 97.7 %
+  hit rate, and the one thing it still lacks -- a per-slot generation counter.
+
 ## 2026-12-03 (register stacking: the packing table is the memory budget)
 
 - **`wb_pack` added: element width as the memory accounting.** `wb_pack_elems_per_word(fmt)` is

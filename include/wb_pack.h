@@ -33,7 +33,8 @@ typedef enum {
     WB_PACK_F32 = 32,
     WB_PACK_F16 = 16,
     WB_PACK_I8  = 8,
-    WB_PACK_I4  = 4
+    WB_PACK_I4  = 4,
+    WB_PACK_I2  = 2      /* 16 per word: what Q2_0 and IQ2_* codes really are */
 } wb_pack_t;
 
 /* Elements that share one 32-bit word: 1 / 2 / 4 / 8. Unknown format -> 1 (f32). */
@@ -52,5 +53,28 @@ size_t wb_pack_slots_that_fit(size_t budget_bytes, size_t slot_elems, wb_pack_t 
  * failures (each printed to stderr). Deterministic and dependency-free so it can run in
  * any host project's test suite. */
 int wb_pack_selftest(void);
+
+/* Bytes for `elems` worth of packed codes PLUS the per-group scale metadata that rule 2
+ * says is not free. `group_elems` is the quantiser's group (32 for Q8_0/Q4_0, 64 for
+ * NVFP4, 256 for the K-quants); `scale_bytes` is the metadata per group.
+ *
+ * Measured group sizes from the GGUF types this tree actually loads (2026-12-03):
+ *      Q4_0 / Q8_0   32 elems, 2 B scale (f16)       -> 18 B per 32
+ *      Q2_0          64 elems, 2 B scale             -> 18 B per 64
+ *      NVFP4         64 elems, 4 x 1 B UE4M3 scales  -> 36 B per 64
+ *      q8_K          256 elems, 4 B d + 16 x i16     -> 36 B metadata per 256
+ *      Q6_K          256 elems, mixed                -> 210 B per 256
+ *
+ * Why it is a function and not advice: a group that does not DIVIDE the row is the one
+ * bug this accounting cannot see. 1152 elements is 36 whole Q8_0 groups but 4.5 K-quant
+ * groups -- quantising 1152 through a 256-group path silently leaves the last 128 elements
+ * unstacked, and on this tree that produced a 374x relative error against the reference
+ * (it looked like a wrong kernel). Use wb_pack_group_fits() before trusting a group size.
+ *
+ * Returns 0 if group_elems is 0 or the arithmetic overflows. */
+size_t wb_pack_group_bytes(size_t elems, wb_pack_t fmt, size_t group_elems, size_t scale_bytes);
+
+/* 1 when `elems` is a whole number of groups, 0 otherwise (0 elems is a fit). */
+int wb_pack_group_fits(size_t elems, size_t group_elems);
 
 #endif /* WB_PACK_H */
